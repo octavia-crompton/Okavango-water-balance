@@ -16,6 +16,16 @@ def code(s):
     return nbf.v4.new_code_cell(s.strip("\n"))
 
 
+def with_heading(cell, heading):
+    """Copy of a markdown template with its heading (first line) replaced.
+
+    The GRACE and mass-balance templates are unnumbered because each notebook
+    numbers its sections differently; each builder gives them its own number.
+    """
+    body = cell.source.split("\n", 1)
+    return md(heading + ("\n" + body[1] if len(body) > 1 else ""))
+
+
 # ---------------------------------------------------------------------------
 # Shared cell templates
 # ---------------------------------------------------------------------------
@@ -104,7 +114,7 @@ plt.show()
 ''')
 
 ET_DIAG_MD = md('''
-## ET diagnostic — delta polygon vs GRACE domain
+### ET diagnostic — delta polygon vs GRACE domain
 
 The same products over the **delta polygon**, for comparison with the mascon
 domain.  Large differences mean the products respond to wetland conditions.
@@ -199,7 +209,7 @@ bp.plot_monthly_divergence(bal, f"{DOMAIN_LABEL} — monthly residual by calenda
 ''')
 
 TUNING_MD = md('''
-## Tunable lateral-flux terms
+### Tunable lateral-flux terms
 
 $$\\text{flux}_t + \\sum_k \\alpha_k\\,x_{k,t} + c \\approx \\Delta S_t$$
 
@@ -288,7 +298,7 @@ IFrame(src=str(map_path), width=800, height=500)
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the NE block"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_MD, GRACE_CELL,
+        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
         md("### Adjacent-block TWS differences (lateral-flux proxies)"),
         code('''
 df_nw_ne = tws_difference(GRACE_NC, NW_BLOCK, NE_BLOCK, "NW_NE_diff_cm")
@@ -299,7 +309,7 @@ bp.plot_tws_pair(df_ne_se, df_ne_se.columns[0], df_ne_se.columns[1], "NE_SE_diff
                  "GRACE TWS: NE and SE blocks"); plt.show()
 '''),
         md("## 7 — Mohembo inflow"), MOHEMBO_CELL,
-        BALANCE_MD,
+        with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"),
         balance_cell(True, '"NW_NE_diff_cm": df_nw_ne["NW_NE_diff_cm"], "NE_SE_diff_cm": df_ne_se["NE_SE_diff_cm"]',
                      "Qin + P − ET − ΔS  (= Qout + G)"),
         md("## 9 — Mass-balance plots"), plots_cell(True),
@@ -347,7 +357,7 @@ IFrame(src=str(map_path), width=800, height=500)
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the 2-block domain"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_MD, GRACE_CELL,
+        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
         md("### Adjacent-block TWS differences (lateral-flux proxies)"),
         code('''
 df_nw_ne = tws_difference(GRACE_NC, NW_BLOCK, NE_BLOCK, "NW_NE_diff_cm")
@@ -358,7 +368,7 @@ bp.plot_tws_pair(df_sw_se, df_sw_se.columns[0], df_sw_se.columns[1], "SW_SE_diff
                  "GRACE TWS: SW and SE blocks"); plt.show()
 '''),
         md("## 7 — Mohembo inflow"), MOHEMBO_CELL,
-        BALANCE_MD,
+        with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"),
         balance_cell(True, '"NW_NE_diff_cm": df_nw_ne["NW_NE_diff_cm"], "SW_SE_diff_cm": df_sw_se["SW_SE_diff_cm"]',
                      "Qin + P − ET − ΔS  (= Qout + G)"),
         md("## 9 — Mass-balance plots"), plots_cell(True),
@@ -407,7 +417,7 @@ IFrame(src=str(map_path), width=800, height=500)
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the dry control block"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_MD, GRACE_CELL,
+        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
         md("### Adjacent-block TWS differences (subsurface-flow proxies)"),
         code('''
 df_n_dc = tws_difference(GRACE_NC, SE_BLOCK, DRY_BLOCK, "N_DC_diff_cm")
@@ -417,14 +427,14 @@ bp.plot_tws_pair(df_n_dc, df_n_dc.columns[0], df_n_dc.columns[1], "N_DC_diff_cm"
 bp.plot_tws_pair(df_dc_s, df_dc_s.columns[0], df_dc_s.columns[1], "DC_S_diff_cm", "Dry control", "South",
                  "GRACE TWS: dry control cell and south block"); plt.show()
 '''),
-        BALANCE_MD,
+        with_heading(BALANCE_MD, "## 7 — Mass-balance assembly"),
         balance_cell(False, '"N_DC_diff_cm": df_n_dc["N_DC_diff_cm"], "DC_S_diff_cm": df_dc_s["DC_S_diff_cm"]',
                      "P − ET − ΔS  (should be ≈ 0 for a closed cell)"),
-        md("## 7 — Mass-balance plots"), plots_cell(False),
-        md("## 7a — Per-ET-product diagnostics"), PER_MODEL_CELL,
+        md("## 8 — Mass-balance plots"), plots_cell(False),
+        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL,
         TUNING_MD, *tuning_cells("N_DC_diff_cm", "DC_S_diff_cm", "S_N − S_DC", "S_DC − S_S"),
-        md("## 7f — Save outputs"), save_cell(False),
-        md("## 8 — Compare with the delta blocks (TWS)"),
+        md("## 10 — Save outputs"), save_cell(False),
+        md("## 11 — Compare with the delta blocks (TWS)"),
         code('''
 tws_cmp = {"NE (delta core)": block_tws(GRACE_NC, NE_BLOCK),
            "SE (downstream delta)": block_tws(GRACE_NC, SE_BLOCK),
@@ -435,7 +445,7 @@ for k, s in tws_cmp.items():
     print(f"{k:24s} std = {s.std():.2f} cm")
 print(f"Dry control has {tws_cmp['Dry control'].std() / tws_cmp['NE (delta core)'].std():.0%} of the NE block's TWS variability")
 '''),
-        md("## 9 — Seasonality"),
+        md("## 12 — Seasonality"),
         code('''
 clim = monthly_climatology(bal.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
 bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
@@ -443,7 +453,7 @@ bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", 
 plt.show()
 print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
 '''),
-        md("## 10 — Summary"),
+        md("## 13 — Summary"),
         code('''
 d = bal.closure()
 print("═" * 60); print("DRY CONTROL CELL SUMMARY"); print("═" * 60)

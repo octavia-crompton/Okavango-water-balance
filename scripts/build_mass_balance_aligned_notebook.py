@@ -11,23 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_mass_balance_notebooks import (md, code, setup_cell, DELTA_CELL, DISCOVER_CELL, EE_GEOM_CELL, ET_CELL,
                              ET_DIAG_MD, ET_DIAG_CELL, CHIRPS_CELL, GRACE_MD, GRACE_CELL, MOHEMBO_CELL,
                              BALANCE_MD, plots_cell, PER_MODEL_CELL, TUNING_MD, tuning_cells, save_cell,
-                             write)
-
-
-def with_heading(cell, heading):
-    """Copy of a shared markdown template with its heading (first line) replaced.
-
-    The shared templates are unnumbered because each notebook numbers its sections
-    differently; this notebook numbers them in its own section sequence.
-    """
-    body = cell.source.split("\n", 1)
-    return md(heading + ("\n" + body[1] if len(body) > 1 else ""))
-
-
-ET_DIAG_SUB_MD = with_heading(ET_DIAG_MD, "### ET diagnostic — delta polygon vs GRACE domain")  # under §4
-GRACE_6_MD = with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain")
-BALANCE_8_MD = with_heading(BALANCE_MD, "## 8 — Mass-balance assembly")
-TUNING_SUB_MD = with_heading(TUNING_MD, "### Tunable lateral-flux terms")  # under §10 (fits per ET product)
+                             write, with_heading)
 
 # ---------------------------------------------------------------------------
 # Shared-section cells specific to the 3-block domain
@@ -2081,15 +2065,15 @@ def build_aligned():
         md("## 1 — Setup"), setup_cell("grace_3block"), DELTA_CELL,
         md("## 2 — Discover GRACE mascon blocks"), DISCOVER_CELL, SELECT_CELL,
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
-        md("## 4 — Monthly ET over the 3-block domain"), ET_CELL, ET_DIAG_SUB_MD, ET_DIAG_CELL,
+        md("## 4 — Monthly ET over the 3-block domain"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_6_MD, GRACE_CELL,
+        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
         PROXY_MD, PROXY_CELL,
         md("## 7 — Mohembo inflow"), MOHEMBO_CELL,
-        BALANCE_8_MD, BALANCE_CELL,
+        with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"), BALANCE_CELL,
         md("## 9 — Mass-balance plots"), plots_cell(True),
         md("## 10 — Per-ET-product diagnostics"), PER_MODEL_CELL, REGIME_MD, REGIME_CELL,
-        TUNING_SUB_MD, *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
+        TUNING_MD, *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
         md("## 11 — Save outputs"), save_cell(True),
         DRIVERS_MD, RAIN_PLOTS_CELL, CLIM_CELL,
         DROUGHT_MD, DROUGHT_CELL,
