@@ -6,7 +6,7 @@ multiple notebooks. They provide a thin, explicit wrapper around common shell
 
 * Listing bucket contents (files, folders, subfolders)
 * Uploading Cloud Optimized GeoTIFFs (with dry‑run support)
-* Basic asset inspection (type, metadata, counting)
+* Basic asset inspection (type, metadata, counting, sizes)
 * Folder creation / bulk deletion of subfolders
 * Recursive traversal of an asset tree
 * Making an entire asset tree public
@@ -23,6 +23,7 @@ Design notes:
 """
 
 import os
+import re
 import subprocess
 import shlex
 from typing import Tuple, List, Any
@@ -50,17 +51,23 @@ def list_bucket_files(folder: str):
     files = result.stdout.strip().split("\n")
     return [f for f in files if f.endswith("cog.tif")]
 
-def list_bucket_folders(bucket_name: str):
+def list_bucket_folders(bucket_name: str, names_only: bool = False):
     """List immediate objects / pseudo-folders in a bucket root.
 
     Args:
         bucket_name: Bucket name without ``gs://`` prefix.
+        names_only: If True, keep only the pseudo-folders (entries ending in
+            ``/``) and return their bare names, e.g. ``gs://b/34s563/`` → ``34s563``.
+            Files at the bucket root are dropped.
 
     Returns:
-        List[str]: Raw output lines from ``gsutil ls gs://<bucket>``.
+        List[str]: Raw output lines from ``gsutil ls gs://<bucket>``, or folder
+        names when ``names_only`` is True.
     """
     result = subprocess.run(["gsutil", "ls", f"gs://{bucket_name}"], stdout=subprocess.PIPE, text=True)
     files = result.stdout.strip().split("\n")
+    if names_only:
+        return [f.rstrip("/").rsplit("/", 1)[-1] for f in files if f.endswith("/")]
     return [f for f in files]
 
 def list_bucket_subfolders(bucket_name: str, folder: str):
@@ -87,7 +94,11 @@ def upload_to_gee(file_path: str, asset_folder: str, execute: bool = True):
         execute: When False perform a dry run (return command without executing).
 
     Returns:
-        Dict[str, Any]: keys ``asset_id``, ``file_path``, ``executed`` (bool), ``command`` (List[str]).
+        Dict[str, Any]: keys ``asset_id``, ``file_path``, ``executed`` (bool),
+        ``command`` (List[str]). A real run also returns ``ok`` (bool: the CLI exited 0),
+        ``returncode`` (int, or None if the CLI could not be started) and ``task_id``
+        (str or None, parsed from the CLI output). ``ok`` means only that the ingestion
+        task was submitted; the task itself can still fail later in EE.
     """
     file_name = os.path.basename(file_path).split(".")[0]
     asset_id = f"{asset_folder}/{file_name}"
@@ -103,8 +114,21 @@ def upload_to_gee(file_path: str, asset_folder: str, execute: bool = True):
     if not execute:
         # print("[DRY RUN] " + " ".join(shlex.quote(p) for p in cmd))
         return {"asset_id": asset_id, "file_path": file_path, "executed": False, "command": cmd}
-    subprocess.run(cmd)
-    return {"asset_id": asset_id, "file_path": file_path, "executed": True, "command": cmd}
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:  # e.g. earthengine CLI not on PATH
+        print(f"Failed to run earthengine: {e}")
+        return {"asset_id": asset_id, "file_path": file_path, "executed": True, "command": cmd,
+                "ok": False, "returncode": None, "task_id": None}
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if output.strip():
+        print(output.strip())
+    match = re.search(r"task with ID:\s*(\S+)", output)
+    ok = proc.returncode == 0
+    if not ok:
+        print(f"FAILED (exit code {proc.returncode}): {asset_id}")
+    return {"asset_id": asset_id, "file_path": file_path, "executed": True, "command": cmd,
+            "ok": ok, "returncode": proc.returncode, "task_id": match.group(1) if match else None}
 
 def make_assets_public(folder_path: str):
     """Make all direct child assets inside a folder publicly readable.
@@ -183,6 +207,37 @@ def count_assets_in_folder(asset_folder: str):
     except Exception as e:
         print(f"Error counting assets: {e}")
 
+def asset_sizes(asset_folder: str, max_assets: int = 10):
+    """Print and return the stored size of up to ``max_assets`` children of a folder.
+
+    Reads ``sizeBytes`` from the listing, falling back to ``ee.data.getAsset`` when
+    the listing omits it. Folders and other assets without a size map to None.
+
+    Args:
+        asset_folder: Parent asset path.
+        max_assets: Maximum assets to report.
+
+    Returns:
+        Dict[str, Optional[int]]: asset ID → size in bytes (None if unavailable).
+    """
+    sizes = {}
+    assets = ee.data.listAssets({'parent': asset_folder, 'pageSize': max_assets})['assets']
+    print(f"Sizes of the first {len(assets)} assets in '{asset_folder}':\n")
+    for asset in assets:
+        asset_id = asset['name']
+        size = asset.get('sizeBytes')
+        if size is None:
+            try:
+                size = ee.data.getAsset(asset_id).get('sizeBytes')
+            except Exception as e:
+                print(f"{asset_id}: could not read size ({e})")
+                sizes[asset_id] = None
+                continue
+        sizes[asset_id] = int(size) if size is not None else None
+        label = f"{sizes[asset_id] / 1024 ** 2:.2f} MB" if size is not None else "n/a"
+        print(f"{asset_id}: {label}")
+    return sizes
+
 def create_gee_folder(parent_folder: str, folder_name: str):
     """Create a new folder under a parent asset path.
 
@@ -200,21 +255,33 @@ def create_gee_folder(parent_folder: str, folder_name: str):
 def delete_all_subfolders(gee_asset_folder: str):
     """Delete (non‑recursively) all immediate subfolders in a folder.
 
+    EE only deletes empty folders, so folders that still hold assets fail and are
+    reported in ``failed``.
+
     Args:
         gee_asset_folder: Parent folder whose direct child folders will be removed.
+
+    Returns:
+        Dict[str, List[str]]: ``deleted`` and ``failed`` folder IDs. If the parent
+        cannot be listed, both are empty and the error is printed.
     """
+    deleted, failed = [], []
     try:
         assets = ee.data.listAssets({'parent': gee_asset_folder})['assets']
-        folders = [asset['name'] for asset in assets if asset['type'] == 'FOLDER']
-        for folder in folders:
-            try:
-                print(f"Deleting folder: {folder}")
-                ee.data.deleteAsset(folder)
-            except Exception as e:
-                print(f"Failed to delete folder: {folder}. Error: {e}")
-        print("All subfolders deleted successfully.")
     except Exception as e:
         print(f"Failed to list assets in folder: {gee_asset_folder}. Error: {e}")
+        return {"deleted": deleted, "failed": failed}
+    folders = [asset['name'] for asset in assets if asset['type'] == 'FOLDER']
+    for folder in folders:
+        try:
+            print(f"Deleting folder: {folder}")
+            ee.data.deleteAsset(folder)
+            deleted.append(folder)
+        except Exception as e:
+            print(f"Failed to delete folder: {folder}. Error: {e}")
+            failed.append(folder)
+    print(f"Deleted {len(deleted)} of {len(folders)} subfolders; {len(failed)} failed.")
+    return {"deleted": deleted, "failed": failed}
 
 
 def walk_assets(parent: str):
