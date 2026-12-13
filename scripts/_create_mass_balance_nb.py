@@ -2,7 +2,7 @@
 """Build the GRACE-aligned mass-balance notebook programmatically."""
 import json, textwrap, pathlib
 
-NB_PATH = pathlib.Path(__file__).resolve().parent.parent / "notebooks" / "mass_balance_grace_aligned.ipynb"
+NB_PATH = pathlib.Path(__file__).resolve().parent.parent / "notebooks" / "mass_balance_grace_3block.ipynb"
 
 def code_cell(source: str):
     return {

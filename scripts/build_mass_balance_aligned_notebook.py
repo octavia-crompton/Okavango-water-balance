@@ -1,4 +1,4 @@
-"""Generate notebooks/mass_balance_grace_aligned.ipynb (3-block domain) on top of src/ modules.
+"""Generate notebooks/mass_balance_grace_3block.ipynb (3-block domain) on top of src/ modules.
 
 Shared sections reuse the cell templates in build_notebooks.py; the unique analysis
 sections of the pre-refactor notebook (archive/mass_balance_grace_aligned_pre_refactor.ipynb,
@@ -12,6 +12,22 @@ from build_mass_balance_notebooks import (md, code, setup_cell, DELTA_CELL, DISC
                              ET_DIAG_MD, ET_DIAG_CELL, CHIRPS_CELL, GRACE_MD, GRACE_CELL, MOHEMBO_CELL,
                              BALANCE_MD, plots_cell, PER_MODEL_CELL, TUNING_MD, tuning_cells, save_cell,
                              write)
+
+
+def with_heading(cell, heading):
+    """Copy of a shared markdown template with its heading (first line) replaced.
+
+    The shared templates are unnumbered because each notebook numbers its sections
+    differently; this notebook numbers them in its own section sequence.
+    """
+    body = cell.source.split("\n", 1)
+    return md(heading + ("\n" + body[1] if len(body) > 1 else ""))
+
+
+ET_DIAG_SUB_MD = with_heading(ET_DIAG_MD, "### ET diagnostic — delta polygon vs GRACE domain")  # under §4
+GRACE_6_MD = with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain")
+BALANCE_8_MD = with_heading(BALANCE_MD, "## 8 — Mass-balance assembly")
+TUNING_SUB_MD = with_heading(TUNING_MD, "### Tunable lateral-flux terms")  # under §10 (fits per ET product)
 
 # ---------------------------------------------------------------------------
 # Shared-section cells specific to the 3-block domain
@@ -68,12 +84,12 @@ IFrame(src=str(map_path), width=800, height=500)
 PROXY_MD = md(r'''
 ### Adjacent-block TWS differences (lateral-flux proxies)
 
-Block TWS series from the local GRACE netCDF form two lateral-flux proxies:
+Storage differences between neighbouring mascon blocks, in cm of equivalent water height. NE and SW are inside the 3-block domain; NW is outside it. A positive difference means more storage in the first block, which favours flow from the first block into the second.
 
-| Proxy | Gradient | Physical interpretation |
-|-------|----------|------------------------|
-| $\Delta_1$ | TWS$_{\text{NW}}$ − TWS$_{\text{NE}}$ | West→east flow across the NE block boundary |
-| $\Delta_2$ | TWS$_{\text{SW}}$ − TWS$_{\text{NW}}$ | South→north gradient driving flow into the domain from the SW |
+| Proxy | Column | Definition | A positive value favours |
+|-------|--------|------------|--------------------------|
+| $\Delta_1$ | `NW_NE_diff_cm` | $\mathrm{TWS}_\mathrm{NW} - \mathrm{TWS}_\mathrm{NE}$ | west→east flow **into** the domain (NW → NE) |
+| $\Delta_2$ | `SW_NW_diff_cm` | $\mathrm{TWS}_\mathrm{SW} - \mathrm{TWS}_\mathrm{NW}$ | south→north flow **out of** the domain (SW → NW) |
 ''')
 
 PROXY_CELL = code(r'''
@@ -2065,15 +2081,15 @@ def build_aligned():
         md("## 1 — Setup"), setup_cell("grace_3block"), DELTA_CELL,
         md("## 2 — Discover GRACE mascon blocks"), DISCOVER_CELL, SELECT_CELL,
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
-        md("## 4 — Monthly ET over the 3-block domain"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
+        md("## 4 — Monthly ET over the 3-block domain"), ET_CELL, ET_DIAG_SUB_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_MD, GRACE_CELL,
+        GRACE_6_MD, GRACE_CELL,
         PROXY_MD, PROXY_CELL,
         md("## 7 — Mohembo inflow"), MOHEMBO_CELL,
-        BALANCE_MD, BALANCE_CELL,
+        BALANCE_8_MD, BALANCE_CELL,
         md("## 9 — Mass-balance plots"), plots_cell(True),
         md("## 10 — Per-ET-product diagnostics"), PER_MODEL_CELL, REGIME_MD, REGIME_CELL,
-        TUNING_MD, *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
+        TUNING_SUB_MD, *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
         md("## 11 — Save outputs"), save_cell(True),
         DRIVERS_MD, RAIN_PLOTS_CELL, CLIM_CELL,
         DROUGHT_MD, DROUGHT_CELL,
@@ -2082,7 +2098,7 @@ def build_aligned():
         ENSEMBLE_MD, ENSEMBLE_QP_CELL, DSWE_FILL_CELL, ENSEMBLE_DSWE_CELL, CONST_WEIGHT_CELL,
         DARCY_MD, DARCY_CELL,
     ]
-    write("mass_balance_grace_aligned.ipynb", cells)
+    write("mass_balance_grace_3block.ipynb", cells)
 
 
 if __name__ == "__main__":

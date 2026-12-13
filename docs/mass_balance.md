@@ -20,7 +20,7 @@ CSVs and figures to `figures/ET comparison/<GEOM_TAG>/` (git-ignored).
 
 | Notebook | Domain | GEOM_TAG | Purpose |
 |---|---|---|---|
-| `mass_balance_grace_aligned.ipynb` | NE + SE + SW blocks, 98 % of the delta polygon | `grace_3block` | **Primary delta budget**; also the head-gradient drivers (§12), regime-adaptive ensemble ET (§13) and a Darcy bound on subsurface flux (§14) |
+| `mass_balance_grace_3block.ipynb` | NE + SE + SW blocks, 98 % of the delta polygon | `grace_3block` | **Primary delta budget**; also the head-gradient drivers (§12), regime-adaptive ensemble ET (§13) and a Darcy bound on subsurface flux (§14) |
 | `mass_balance_grace_2east.ipynb` | NE + SE blocks, 94 % | `grace_2block_east` | Delta budget without the sparsely covered SW block |
 | `mass_balance_grace_1block_ne.ipynb` | NE block only, 61 % | `grace_1block_ne` | Delta core |
 | `mass_balance_grace_dry_control.ipynb` | block south of the SE block (Kalahari) | `grace_dry_control` | Null test: no inflow, `P − ET ≈ ΔS` |
@@ -42,7 +42,7 @@ notebook and saved to `geometry_info.txt`.
 * Headless: `cd notebooks && jupyter nbconvert --to notebook --execute --inplace
   --ExecutePreprocessor.kernel_name=ee-map mass_balance_grace_<x>.ipynb`.
 * Tests (no Earth Engine): `python -m pytest tests/test_mass_balance_modules.py`.
-* `scripts/build_mass_balance_notebooks.py` (and `..._aligned_notebook.py`)
+* `scripts/build_mass_balance_notebooks.py` (and `..._aligned_notebook.py`, which builds the 3-block notebook)
   regenerate the notebooks from templates. The `.ipynb` files are the source of
   truth; the builders are kept so that template-level changes can be reapplied.
 
@@ -79,7 +79,7 @@ notebook and saved to `geometry_info.txt`.
 * The Mohembo record ends in February 2024, so delta-domain closure ends there.
 * MOD16 is about half the other products over the delta even after masking
   (82 % coverage); it is a known low bias of the product over wetlands.
-* The aligned notebook's ensemble section (§13) fits 57 parameters in-sample
+* The 3-block notebook's ensemble section (§13) fits 57 parameters in-sample
   and is sensitive to the month set; treat it as exploratory. The head-gradient
   regressions (§12) are scored by leave-one-out on autocorrelated months, which
   is optimistic.
