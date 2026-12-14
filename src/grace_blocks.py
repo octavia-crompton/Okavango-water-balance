@@ -296,11 +296,14 @@ def ee_geometry(blocks_or_geom, geodesic: bool = True):
 # Map
 # ---------------------------------------------------------------------------
 def block_map(blocks: Sequence[dict], highlight: dict[str, Sequence[dict]] | None = None,
-              ref_gdf=None, center=None, zoom_start: int = 7, ref_name: str = "Reference polygon"):
+              ref_gdf=None, center=None, zoom_start: int = 7, ref_name: str = "Reference polygon",
+              labels: dict[str, str] | None = None):
     """Folium map of all blocks with optional highlighted groups.
 
     ``highlight`` maps a colour (hex) to a list of blocks, e.g.
     ``{"#1b9e77": USE_BLOCKS, "#d62728": [SOUTH_BLOCK]}``.
+    ``labels`` maps ``block_id`` to text drawn permanently at the block centre
+    (tooltips still give every block's full description on hover).
     """
     import folium
 
@@ -338,5 +341,18 @@ def block_map(blocks: Sequence[dict], highlight: dict[str, Sequence[dict]] | Non
             tooltip=describe(b),
         ).add_to(fg)
     fg.add_to(m)
+    if labels:
+        lg = folium.FeatureGroup(name="Block labels", show=True)
+        by_id = {b["block_id"]: b for b in blocks}
+        for bid, text in labels.items():
+            b = by_id.get(bid)
+            if b is None:
+                continue
+            colour = colour_of.get(bid, "#555555")
+            html = (f'<div style="transform:translate(-50%,-50%);white-space:nowrap;text-align:center;'
+                    f'font:bold 12px sans-serif;color:{colour};text-shadow:0 0 3px #fff,0 0 3px #fff">'
+                    f'{text}</div>')
+            folium.Marker([b["clat"], b["clon"]], icon=folium.DivIcon(html=html, icon_size=(0, 0))).add_to(lg)
+        lg.add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
     return m

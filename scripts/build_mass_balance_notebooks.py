@@ -164,8 +164,12 @@ ax.grid(True, lw=0.2)
 plt.tight_layout(); plt.show()
 ''')
 
-BALANCE_MD = md('''
-## Mass-balance assembly
+OKAVANGO_ET_COVERAGE = "product coverage thins\nfrom 7–8 products through 2024 to 4 in 2025 and 3 in 2026."
+
+
+def balance_md(heading="## Mass-balance assembly", et_coverage=OKAVANGO_ET_COVERAGE):
+    return md(f'''
+{heading}
 
 All terms are placed on a continuous month-start grid.  ΔS uses a **centred
 difference** `(S[t+1] − S[t−1]) / 2`, because a GRACE solution is the mean state
@@ -174,9 +178,11 @@ linearly interpolated before differencing (`fill_tws_gap_months=1`); longer
 gaps, including the 11-month GRACE/GRACE-FO gap, are never bridged.  In the
 ΔS panel, hollow markers show months whose ΔS depends on an interpolated
 month.  ET is the median of the available products each month, used only where
-at least 4 products contribute (`min_et_products=4`); product coverage thins
-from 7–8 products through 2024 to 4 in 2025 and 3 in 2026.
+at least 4 products contribute (`min_et_products=4`); {et_coverage}
 ''')
+
+
+BALANCE_MD = balance_md()
 
 
 def balance_cell(qin: bool, extra: str, eq: str):
@@ -293,7 +299,7 @@ print("South  :", describe(SE_BLOCK))
 m = block_map(blocks, {"#1b9e77": USE_BLOCKS, "#d95f02": [NW_BLOCK, SE_BLOCK]}, ref_gdf=gdf,
               center=(centroid.y, centroid.x), zoom_start=7, ref_name="Delta polygon")
 map_path = FIG_DIR / "study_area_map.html"; m.save(str(map_path))
-IFrame(src=str(map_path), width=800, height=500)
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the NE block"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
@@ -352,7 +358,7 @@ print("NE and SE share the same longitude extent:", aligned)
 m = block_map(blocks, {"#1b9e77": USE_BLOCKS, "#d95f02": [NW_BLOCK, SW_BLOCK]}, ref_gdf=gdf,
               center=(centroid.y, centroid.x), zoom_start=7, ref_name="Delta polygon")
 map_path = FIG_DIR / "study_area_map.html"; m.save(str(map_path))
-IFrame(src=str(map_path), width=800, height=500)
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the 2-block domain"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
@@ -412,7 +418,7 @@ print("South       :", describe(SOUTH_BLOCK) if SOUTH_BLOCK else None)
 m = block_map(blocks, {"#d62728": USE_BLOCKS, "#1b9e77": [SE_BLOCK], "#d95f02": [SOUTH_BLOCK]}, ref_gdf=gdf,
               center=(centroid.y - 2, centroid.x), zoom_start=6, ref_name="Delta polygon")
 map_path = FIG_DIR / "study_area_map_dry_control.html"; m.save(str(map_path))
-IFrame(src=str(map_path), width=800, height=500)
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         md("## 4 — Monthly ET over the dry control block"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
@@ -477,12 +483,19 @@ def build_aral():
 # Mass Balance — Aral Sea (GRACE mascon)
 
 Sanity check of the method on a region with a large, well-known storage
-trend.  The residual $P - ET - \\Delta S$ is the **net outflow** (river inflow
-minus lake/irrigation loss is what ΔS already integrates, so a negative
-residual means P − ET is smaller than the observed storage change and vice
-versa).  Only blocks that overlap the historical lake bounding box by at least
-`MIN_OVERLAP` are used, so the domain is not dominated by desert far from
-the lake.  Pipeline: `src/` modules (WaPOR is Africa-only and is skipped).
+trend.  The Aral basin is **endorheic**: no surface water leaves the domain, but
+what irrigation leaves of the Amu Darya and Syr Darya flows in.  With
+$Q_{in}$ the river and groundwater inflow to the domain and $Q_{out} \\approx 0$,
+
+$$P - ET - \\Delta S = Q_{out} - Q_{in} \\approx -Q_{in} ,$$
+
+so the residual should be **negative**, and its size is the water reaching the
+domain from outside.  No discharge data are used here (`qin=None`), so only the
+residual's sign and order of magnitude can be checked, not its value.
+
+Only blocks that overlap the historical lake bounding box by at least
+`MIN_OVERLAP` are used, so the domain is not dominated by desert far from the
+lake.  Pipeline: `src/` modules (WaPOR is Africa-only and is skipped).
 '''),
         md("## 1 — Setup"),
         code('''
@@ -497,12 +510,14 @@ from IPython.display import IFrame, display
 from shapely.geometry import box as shapely_box
 
 from src.gee_utils import ee_init
-from src.grace_blocks import (discover_blocks, describe, block_area_m2, blocks_union,
+from src.grace_blocks import (discover_blocks, describe, neighbour_block, block_area_m2, blocks_union,
                               block_tws, domain_tws, ee_geometry, block_map)
 from src.et_products import compute_et_products, et_wide, summarize
 from src.precip import compute_chirps
 from src.balance import assemble_balance, monthly_climatology, write_outputs
 from src import balance_plots as bp
+
+plt.rcParams.update({"font.size": 14})   # base text size; titles, legends and ticks in bp scale with it
 
 GRACE_NC = Path("../data/grace_subsaharan_out/GRCTellus.JPL.200204_202507.GLO.RL06.3M.MSCNv04CRI.nc")
 assert GRACE_NC.exists()
@@ -523,6 +538,13 @@ FIG_DIR.mkdir(parents=True, exist_ok=True)
 RUN_EE = False
 DOMAIN_LABEL = "Aral Sea blocks"
 print(f"Window : {START} → {END}")
+
+
+def tws_trend(s: pd.Series) -> float:
+    """Least-squares linear trend of a monthly TWS series (cm/yr)."""
+    s = s.dropna()
+    x_yr = (s.index - s.index[0]).days / 365.25
+    return float(np.polyfit(x_yr, s.values, 1)[0])
 '''),
         md("## 2 — Discover GRACE mascon blocks covering the Aral Sea"),
         code('''
@@ -533,16 +555,26 @@ for b in [b for b in blocks if b["intersects_ref"]]:
 USE_BLOCKS = [b for b in blocks if b["frac_ref"] >= MIN_OVERLAP]
 print(f"\\nSelected (≥ {MIN_OVERLAP:.0%} overlap): {[b['block_id'] for b in USE_BLOCKS]}  "
       f"covering {sum(b['frac_ref'] for b in USE_BLOCKS):.0%} of the bbox")
-m = block_map(blocks, {"#1b9e77": USE_BLOCKS}, center=((ARAL_LAT_MIN + ARAL_LAT_MAX) / 2, (ARAL_LON_MIN + ARAL_LON_MAX) / 2),
-              zoom_start=6)
 import folium
+ARAL_CENTER = ((ARAL_LAT_MIN + ARAL_LAT_MAX) / 2, (ARAL_LON_MIN + ARAL_LON_MAX) / 2)
+# Label every full-size block with its ID (thin rows/columns at the window edge are left unlabelled)
+m = block_map(blocks, {"#1b9e77": USE_BLOCKS}, center=ARAL_CENTER, zoom_start=5,
+              labels={b["block_id"]: b["block_id"] for b in blocks if b["n_pixels"] >= 20})
 folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color="#8c2d04", weight=3,
                  fill=False, tooltip="Aral Sea bbox (historical)").add_to(m)
-map_path = FIG_DIR / "aral_sea_grace_map.html"; m.save(str(map_path))
-IFrame(src=str(map_path), width=800, height=500)
+m.save(str(FIG_DIR / "aral_sea_grace_map.html"))
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
-        md("## 4 — Monthly ET"),
+        md('''
+## 4 — Monthly ET
+
+`coverage` in the table below is the fraction of the domain's pixels with
+valid data, averaged over months.  Each product's area mean over its valid
+pixels is applied to the whole domain area, so MOD16, valid on about half the
+domain (water and barren pixels are masked), extrapolates from the vegetated
+half to the lake and open desert.
+'''),
         code('''
 df_et = compute_et_products(block_geom, block_area_m2_, START, END,
                             csv_path=FIG_DIR / "et_monthly.csv", run=RUN_EE,
@@ -553,26 +585,191 @@ bp.plot_et_products(et_mm_wide, f"Monthly ET over {DOMAIN_LABEL} (area-mean over
                     save=FIG_DIR / "et_products.png"); plt.show()
 '''),
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        GRACE_MD, GRACE_CELL,
+        md(GRACE_MD["source"].replace("## GRACE", "## 6 — GRACE", 1)), GRACE_CELL,
         code('''
-x_yr = (df_tws.index - df_tws.index[0]).days / 365.25
-slope = np.polyfit(x_yr, df_tws["TWS_cm"], 1)[0]
-print(f"Linear TWS trend: {slope:+.2f} cm/yr  ({slope / 100 * block_area_m2_ / 1e9:+.2f} km³/yr)")
+slope = tws_trend(df_tws["TWS_cm"])
+print(f"Linear TWS trend (all {df_tws['TWS_cm'].notna().sum()} solutions): "
+      f"{slope:+.2f} cm/yr  ({slope / 100 * block_area_m2_ / 1e9:+.2f} km³/yr)")
 '''),
-        BALANCE_MD,
-        balance_cell(False, "", "P − ET − ΔS  (net outflow; negative ⇒ storage falls faster than P − ET explains)"),
-        md("## 8 — Plots"), plots_cell(False),
-        md("## 9 — Seasonality and summary"),
+        md('''
+## 7 — Does the Aral signal stand out from its neighbours?
+
+Mascons are ~3° and regularised, so signal leaks between neighbouring blocks,
+and the region has other large storage changes: the north-east Caspian shore
+to the west and irrigated land along the Amu Darya to the south.  If the
+domain's TWS trend is mostly shared with the surrounding blocks, it cannot be
+attributed to the Aral Sea alone.
+
+The ring is every block adjacent (N, E, S or W) to a domain block.  The ring
+mean is an **equal-weight** average of the ring blocks, because blocks at the
+edge of the discovery window are truncated, which would distort area weights.
+
+**B014 (west) is left out of the ring mean.**  It contains part of the
+north-east Caspian shore and loses about 45 cm over the record: its trend
+(−2.2 cm/yr) is about three times that of the north and east neighbours
+(about −0.65 cm/yr), and the south neighbours barely change.  That loss belongs to the Caspian, not to
+the regional background, and including it would pull the ring mean down and
+shrink the Aral excess.  B014 stays in the table, the map and the first plot,
+and the all-six mean is printed for comparison.
+'''),
+        code('''
+USE_IDS = {b["block_id"] for b in USE_BLOCKS}
+RING = {}                                    # block_id → (direction, block)
+for b in USE_BLOCKS:
+    for direction in "NESW":
+        nb = neighbour_block(b, blocks, direction)
+        if nb is not None and nb["block_id"] not in USE_IDS:
+            RING.setdefault(nb["block_id"], (direction, nb))
+
+# Ring blocks left out of the ring mean, with the reason
+RING_EXCLUDE = {"B014": "north-east Caspian shore; its storage loss is the Caspian's, not the regional background"}
+# Block IDs depend on the discovery window, so check that B014 is still the west neighbour on the Caspian side
+assert RING["B014"][0] == "W" and RING["B014"][1]["lon0"] < 53, "B014 is no longer the Caspian-side west block"
+
+tws_dom = df_tws["TWS_cm"]
+ring_tws = {bid: block_tws(GRACE_NC, nb) for bid, (_, nb) in RING.items()}
+ring_label = {bid: f"{bid} ({direction})" + (" — excluded" if bid in RING_EXCLUDE else "")
+              for bid, (direction, _) in RING.items()}
+kept = [bid for bid in RING if bid not in RING_EXCLUDE]
+ring_mean = pd.concat({bid: ring_tws[bid] for bid in kept}, axis=1).mean(axis=1)
+ring_mean_all = pd.concat(ring_tws, axis=1).mean(axis=1)
+excess = (tws_dom - ring_mean).rename("Domain − ring mean")
+excl_txt = ", ".join(RING_EXCLUDE)
+ring_mean_label = f"Ring mean ({len(kept)} blocks, excl. {excl_txt})"
+
+rows = [{"block": DOMAIN_LABEL, "trend_cm_yr": tws_trend(tws_dom), "std_cm": tws_dom.std(),
+         "corr_with_domain": 1.0, "in_ring_mean": False}]
+for bid, s in ring_tws.items():
+    rows.append({"block": ring_label[bid], "trend_cm_yr": tws_trend(s), "std_cm": s.std(),
+                 "corr_with_domain": s.corr(tws_dom), "in_ring_mean": bid not in RING_EXCLUDE})
+for lab, s in [(ring_mean_label, ring_mean), (f"Ring mean (all {len(RING)} blocks)", ring_mean_all)]:
+    rows.append({"block": lab, "trend_cm_yr": tws_trend(s), "std_cm": s.std(),
+                 "corr_with_domain": s.corr(tws_dom), "in_ring_mean": False})
+tws_table = pd.DataFrame(rows).set_index("block")
+display(tws_table.round(2))
+for bid, (direction, nb) in RING.items():
+    print(f"  {direction}: {describe(nb)}")
+for bid, why in RING_EXCLUDE.items():
+    print(f"Excluded from the ring mean: {bid} ({why})")
+
+# Map: domain (green), ring blocks in the mean (orange), excluded ring blocks (red);
+# each labelled with its direction and TWS trend
+ring_labels = {bid: f"{ring_label[bid]}<br>{tws_trend(ring_tws[bid]):+.2f} cm/yr" for bid in RING}
+ring_labels.update({b["block_id"]: f"{b['block_id']} (domain)<br>{tws_trend(block_tws(GRACE_NC, b)):+.2f} cm/yr"
+                    for b in USE_BLOCKS})
+m_ring = block_map(blocks, {"#1b9e77": USE_BLOCKS,
+                            "#d95f02": [RING[bid][1] for bid in kept],
+                            "#d62728": [RING[bid][1] for bid in RING_EXCLUDE]},
+                   center=ARAL_CENTER, zoom_start=5, labels=ring_labels)
+folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color="#8c2d04", weight=3,
+                 fill=False, tooltip="Aral Sea bbox (historical)").add_to(m_ring)
+m_ring.save(str(FIG_DIR / "aral_sea_ring_map.html"))
+display(m_ring)
+
+bp.plot_tws_series({DOMAIN_LABEL: tws_dom, **{ring_label[bid]: s for bid, s in ring_tws.items()}},
+                   f"GRACE TWS: {DOMAIN_LABEL} and neighbouring blocks",
+                   save=FIG_DIR / "tws_domain_vs_neighbours.png"); plt.show()
+bp.plot_tws_series({DOMAIN_LABEL: tws_dom, ring_mean_label: ring_mean, excess.name: excess},
+                   f"GRACE TWS: {DOMAIN_LABEL} vs ring mean", save=FIG_DIR / "tws_domain_minus_ring.png"); plt.show()
+ring_trend, excess_trend = tws_trend(ring_mean), tws_trend(excess)
+excess_all = tws_trend(tws_dom - ring_mean_all)
+print(f"Domain trend {tws_trend(tws_dom):+.2f} cm/yr = ring mean {ring_trend:+.2f} + excess {excess_trend:+.2f} cm/yr"
+      f"   (excl. {excl_txt})")
+print(f"Excess over the ring: {excess_trend / 100 * block_area_m2_ / 1e9:+.2f} km³/yr over the domain")
+print(f"For comparison, with all {len(RING)} ring blocks: ring mean {tws_trend(ring_mean_all):+.2f}, "
+      f"excess {excess_all:+.2f} cm/yr ({excess_all / 100 * block_area_m2_ / 1e9:+.2f} km³/yr)")
+'''),
+        balance_md(
+            "## 8 — Mass-balance assembly",
+            "without WaPOR this domain has\nat most 7 products: 6–7 through 2024, 3 in 2025 and 2 in 2026, so no month after\n"
+            "December 2024 closes, even though GRACE runs to July 2025."),
+        balance_cell(False, "", "P − ET − ΔS  (≈ −Q_in; negative ⇒ storage falls slower than P − ET explains, i.e. water flows in)"),
+        md("## 9 — Mass-balance plots"), plots_cell(False),
+        md('''
+## 10 — Per-ET-product diagnostics
+
+The products disagree by more than a factor of two over this domain, so the
+median ET hides most of the uncertainty in the residual.  The table gives each
+product's balance over the months where it, P and ΔS are all available.  The
+expected residual is negative (river inflow); a positive residual means the
+product's ET is too low to account for the storage loss.
+'''),
+        PER_MODEL_CELL,
+        code('''
+km3_to_mm = 1e12 / bal.area_m2
+d_all = bal.df
+rows = []
+for prod in bal.et_km3_wide.columns:
+    et = bal.et_km3_wide[prod]
+    ok = d_all["P_km3"].notna() & d_all["dS_km3"].notna() & et.notna()
+    if ok.sum() < 12:
+        continue
+    P, E, S = d_all.loc[ok, "P_km3"], et[ok], d_all.loc[ok, "dS_km3"]
+    rows.append({"product": prod, "months": int(ok.sum()),
+                 "P_mm_yr": P.mean() * 12 * km3_to_mm,
+                 "ET_mm_yr": E.mean() * 12 * km3_to_mm,
+                 "ET_over_P": E.mean() / P.mean(),
+                 "resid_mm_yr": (P - E - S).mean() * 12 * km3_to_mm,
+                 "resid_km3_yr": (P - E - S).mean() * 12})
+per_product = pd.DataFrame(rows).set_index("product").sort_values("ET_mm_yr")
+display(per_product.round(2))
+n_neg = int((per_product["resid_km3_yr"] < 0).sum())
+print(f"{n_neg} of {len(per_product)} products give the expected negative residual (net inflow)")
+'''),
+        md("## 11 — Seasonality"),
         code('''
 clim = monthly_climatology(bal.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
 bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
                     "Aral Sea blocks — monthly climatology (closure months)", save=FIG_DIR / "climatology.png"); plt.show()
+print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
+'''),
+        md('''
+## 12 — Summary
+
+The check passes if the residual is negative (water flows into the endorheic
+domain) and the storage loss stands out from the neighbouring blocks.  The
+closure-month ΔS and the full-record TWS trend are different samples: closure
+months exclude the GRACE/GRACE-FO gap and every month after 2024, so the two
+need not agree.
+'''),
+        code('''
 d = bal.closure()
-print(f"Closure months: {len(d)}")
-for c, lab in [("P_mm", "P"), ("ET_mm", "ET"), ("dS_mm", "ΔS"), ("resid_mm", "P − ET − ΔS")]:
-    print(f"  {lab:12s} {d[c].mean() * 12:+7.0f} mm/yr")
-print(f"Cumulative ΔS over closure months: {d['dS_km3'].sum():+.1f} km³")
+ann = lambda c: d[c].mean() * 12
+print("═" * 66); print("ARAL SEA — GRACE MASCON WATER BALANCE SUMMARY"); print("═" * 66)
+print(f"Domain: {', '.join(describe(b) for b in USE_BLOCKS)}")
+print(f"        {block_area_m2_ / 1e6:,.0f} km², {sum(b['frac_ref'] for b in USE_BLOCKS):.0%} of the historical lake bbox")
+print(f"Closure months: {len(d)} of {len(bal.df)}  ({d.index.min():%Y-%m} → {d.index.max():%Y-%m})")
+print()
+print("Mean annual fluxes over closure months (median ET):")
+for c_mm, c_km3, lab in [("P_mm", "P_km3", "P"), ("ET_mm", "ET_km3", "ET"),
+                         ("dS_mm", "dS_km3", "ΔS"), ("resid_mm", "resid_km3", "P − ET − ΔS")]:
+    print(f"  {lab:12s} {ann(c_mm):+7.0f} mm/yr   {ann(c_km3):+7.2f} km³/yr")
+print(f"  ET / P = {d['ET_mm'].mean() / d['P_mm'].mean():.2f}")
+print()
+print("Storage:")
+print(f"  Full-record TWS trend:        {slope:+.2f} cm/yr  ({slope / 100 * block_area_m2_ / 1e9:+.2f} km³/yr)")
+print(f"  Closure-month mean ΔS:        {ann('dS_mm') / 10:+.2f} cm/yr  ({ann('dS_km3'):+.2f} km³/yr)")
+print(f"  Ring-mean trend (excl. {excl_txt}):  {ring_trend:+.2f} cm/yr")
+print(f"  Excess over the ring:         {excess_trend:+.2f} cm/yr  ({excess_trend / 100 * block_area_m2_ / 1e9:+.2f} km³/yr)")
+print()
+resid_ok = ann("resid_km3") < 0
+print("Checks:")
+print(f"  Residual negative (net inflow)?      {'yes' if resid_ok else 'NO'}  "
+      f"(median ET: {ann('resid_km3'):+.2f} km³/yr; per product "
+      f"{per_product['resid_km3_yr'].min():+.2f} to {per_product['resid_km3_yr'].max():+.2f}; "
+      f"{n_neg}/{len(per_product)} negative)")
+print(f"  Storage loss beyond the ring?        {'yes' if excess_trend < 0 else 'NO'}  "
+      f"({excess_trend:+.2f} of {tws_trend(tws_dom):+.2f} cm/yr)")
+if not resid_ok:
+    print("\\nThe median-ET residual has the wrong sign for an endorheic domain with river inflow:")
+    print("P − ET exceeds the observed storage change, so median ET is too low to explain the storage")
+    print("loss (for example, lake and irrigation evaporation that the products miss).")
+'''),
+        md("## 13 — Save outputs"),
+        code('''
 write_outputs(bal, FIG_DIR, GEOM_TAG, USE_BLOCKS)
+per_product.to_csv(FIG_DIR / "per_product_balance.csv")
+tws_table.to_csv(FIG_DIR / "tws_domain_vs_neighbours.csv")
 '''),
     ]
     write("mass_balance_grace_aral_sea.ipynb", cells)
