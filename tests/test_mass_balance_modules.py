@@ -219,3 +219,77 @@ def test_totals_to_df_handles_masked_months_and_coverage():
     assert np.isclose(df.loc[df.date == "2002-01-01", "coverage"].item(), 1.0)
     assert np.isnan(df.loc[df.date == "2002-02-01", "et_mm_mean"].item())
     assert np.isnan(df.loc[df.date == "2002-03-01", "et_mm_mean"].item())     # coverage 0.1 < 0.5
+
+
+def test_fit_lateral_snaps_coefficient_pinned_at_bound_to_exact_zero():
+    from src.lateral_flux import fit_lateral
+    x = np.linspace(-1, 1, 50)
+    resid = -0.5 * x                                       # wants α = +0.5, forbidden by α ≤ 0
+    fit = fit_lateral(resid, x[:, None], bounds=([-np.inf], [0.0]))
+    assert fit["alpha"][0] == 0.0 and np.sign(fit["alpha"][0]) == 0
+
+
+def _fit_table(alphas, bounds):
+    res = pd.DataFrame({"ET_model": [f"m{i}" for i in range(len(alphas))],
+                        "alpha_x": alphas, "improvement_pct": 10.0})
+    res.attrs["bounds"] = {"alpha_x": bounds}
+    return res
+
+
+def test_summarize_fits_does_not_count_bounded_sign_as_evidence(capsys):
+    from src.lateral_flux import summarize_fits
+    summarize_fits(_fit_table([0.0, 0.0, 0.0, -0.05], (-np.inf, 0.0)), "bounded")
+    out = capsys.readouterr().out
+    assert "3/4 products at the bound" in out
+    assert "consistent lateral-flux signal is present" not in out
+    assert "sits at its bound" in out
+
+
+def test_summarize_fits_unbounded_sign_check(capsys):
+    from src.lateral_flux import summarize_fits
+    summarize_fits(_fit_table([0.1, 0.2, 0.15], (-np.inf, np.inf)), "same sign")
+    assert "consistent lateral-flux signal is present" in capsys.readouterr().out
+    summarize_fits(_fit_table([0.1, -0.2, 0.15], (-np.inf, np.inf)), "flip")
+    assert "SIGN FLIPS" in capsys.readouterr().out
+
+
+def _ar1(n, rho, rng):
+    e = rng.normal(size=n)
+    x = np.empty(n); x[0] = e[0]
+    for i in range(1, n):
+        x[i] = rho * x[i - 1] + np.sqrt(1 - rho ** 2) * e[i]
+    return x
+
+
+def test_pearson_effective_n_shrinks_sample_for_autocorrelated_series():
+    from src.serial_corr import pearson_effective_n
+    rng = np.random.default_rng(1)
+    idx = pd.date_range("1960-01-01", periods=600, freq="MS")
+    x, y = pd.Series(_ar1(600, 0.8, rng), idx), pd.Series(_ar1(600, 0.8, rng), idx)
+    c = pearson_effective_n(x, y)
+    assert 90 < c["n_eff"] < 180                            # 600·(1−0.64)/(1+0.64) ≈ 132
+    assert c["p_adj"] > c["p_naive"]
+    w = pearson_effective_n(pd.Series(rng.normal(size=600), idx), pd.Series(rng.normal(size=600), idx))
+    assert w["n_eff"] > 0.85 * 600                          # white noise: little correction
+
+
+def test_lag1_autocorr_does_not_join_across_gaps():
+    from src.serial_corr import lag1_autocorr
+    idx = pd.date_range("2000-01-01", periods=24, freq="MS")
+    s = pd.Series(np.r_[np.ones(12), -np.ones(12)] + np.tile([0.0, 0.1], 12), idx)
+    gapped = s.drop(idx[11:13])                             # remove the months either side of the jump
+    # Positional shifting would pair 2000-11 (+1 block) with 2001-02 (−1 block)
+    # across the gap; on the calendar grid no pair spans the jump.
+    positional = gapped.reset_index(drop=True).autocorr(lag=1)
+    assert lag1_autocorr(gapped) > positional + 0.05
+
+
+def test_cache_notes_window_not_covered(tmp_path, capsys):
+    from src.cache import load_or_compute
+    path = tmp_path / "c.csv"
+    pd.DataFrame({"date": pd.date_range("2002-01-01", periods=6, freq="MS"), "v": 1.0}).to_csv(path, index=False)
+    never = lambda: (_ for _ in ()).throw(AssertionError("should not recompute"))
+    load_or_compute(path, never, run=False, start="2002-01-01", end="2002-12-01")
+    assert "ends 2002-06, window runs to 2002-11" in capsys.readouterr().out
+    load_or_compute(path, never, run=False, start="2002-01-01", end="2002-07-01")
+    assert "Note:" not in capsys.readouterr().out

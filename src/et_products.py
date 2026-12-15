@@ -204,7 +204,7 @@ def compute_et_products(region, area_m2: float, start: str, end: str,
         df = clean_trailing_zeros(df)
         return df.sort_values(["dataset", "date"]).reset_index(drop=True)
 
-    return load_or_compute(csv_path, _compute, run=run)
+    return load_or_compute(csv_path, _compute, run=run, start=start, end=end)
 
 
 def clean_trailing_zeros(df: pd.DataFrame, col: str = "et_mm_mean", tiny: float = 1e-3) -> pd.DataFrame:

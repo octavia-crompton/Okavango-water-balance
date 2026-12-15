@@ -25,6 +25,12 @@ from scipy.optimize import lsq_linear
 from src.balance import Balance
 
 
+# Coefficients within this distance of a finite bound are treated as sitting on it.
+# lsq_linear returns values such as -1e-15 for a coefficient pinned at 0, whose
+# sign is an artefact; snapping them makes "at the bound" explicit.
+BOUND_TOL = 1e-9
+
+
 def _rmse(a: np.ndarray) -> float:
     return float(np.sqrt(np.nanmean(a ** 2)))
 
@@ -47,10 +53,16 @@ def fit_lateral(resid: np.ndarray, X: np.ndarray, bounds=None, fit_intercept: bo
     if fit_intercept:
         lo, hi = lo + [-np.inf], hi + [np.inf]
     sol = lsq_linear(A, -r, bounds=(lo, hi))
-    alpha = sol.x[: X.shape[1]]
-    c = float(sol.x[-1]) if fit_intercept else 0.0
+    x = sol.x.copy()
+    for k, (l, h) in enumerate(zip(lo, hi)):          # snap coefficients pinned at a bound
+        if np.isfinite(l) and abs(x[k] - l) < BOUND_TOL:
+            x[k] = l
+        elif np.isfinite(h) and abs(x[k] - h) < BOUND_TOL:
+            x[k] = h
+    alpha = x[: X.shape[1]]
+    c = float(x[-1]) if fit_intercept else 0.0
     rmse_null = _rmse(r - r.mean()) if fit_intercept else _rmse(r)
-    rmse_fit = _rmse(r + A @ sol.x)
+    rmse_fit = _rmse(r + A @ x)
     return dict(alpha=alpha, intercept=c, rmse_null=rmse_null, rmse_fit=rmse_fit, n=int(ok.sum()),
                 improvement_pct=(1 - rmse_fit / rmse_null) * 100 if rmse_null > 0 else 0.0)
 
@@ -126,26 +138,61 @@ def per_model_fits(bal: Balance, x_cols: list[str], bounds=None, fit_intercept: 
     res = pd.DataFrame(results)
     if not res.empty:
         res = res.sort_values("RMSE_fit_km3").reset_index(drop=True)
+    # Record which coefficients were sign-constrained, for summarize_fits.
+    lo = [-np.inf] * len(x_cols) if bounds is None else list(bounds[0])
+    hi = [np.inf] * len(x_cols) if bounds is None else list(bounds[1])
+    res.attrs["bounds"] = {f"alpha_{xc}": (lo[k], hi[k]) for k, xc in enumerate(x_cols)}
     return res, plot_data
 
 
 def summarize_fits(results: pd.DataFrame, label: str) -> None:
+    """Print the fit table and judge whether a lateral-flux signal is present.
+
+    A real signal should keep one sign across ET products.  For a coefficient
+    with a sign bound (e.g. β ≤ 0) that test is meaningless, because the bound
+    forbids the other sign; such coefficients are instead judged by how many
+    products leave them *off* the bound (a coefficient at its bound means the
+    data wanted the forbidden sign, or nothing).
+    """
     if results.empty:
         print(f"{label}: no ET product had enough months.")
         return
     a_cols = [c for c in results.columns if c.startswith("alpha_")]
+    bounds = results.attrs.get("bounds", {})
     print(f"── {label} ──")
     print(results.to_string(index=False, float_format="%.4f"))
     med = results["improvement_pct"].median()
     print(f"\nMedian RMSE improvement over bias-only null: {med:.1f}%")
+
+    n = len(results)
+    flips, mostly_at_bound = [], []
     for c in a_cols:
-        sgn = np.sign(results[c])
-        agree = (sgn == sgn.iloc[0]).all()
-        print(f"  {c}: median {results[c].median():+.4f} km³/mo/cm, "
-              f"{'consistent sign' if agree else 'SIGN FLIPS between ET products'}")
+        v = results[c].to_numpy(float)
+        lo, hi = bounds.get(c, (-np.inf, np.inf))
+        bounded = np.isfinite(lo) or np.isfinite(hi)
+        if bounded:
+            at_bound = (np.isclose(v, lo) if np.isfinite(lo) else False) | \
+                       (np.isclose(v, hi) if np.isfinite(hi) else False)
+            n_at = int(np.sum(at_bound))
+            print(f"  {c}: median {np.median(v):+.4f} km³/mo/cm, bounded to "
+                  f"[{lo:g}, {hi:g}]; {n_at}/{n} products at the bound "
+                  f"(sign fixed by the constraint, so sign agreement is not evidence)")
+            if n_at > n / 2:
+                mostly_at_bound.append(c)
+        else:
+            sgn = np.sign(v[v != 0])
+            agree = len(sgn) == 0 or (sgn == sgn[0]).all()
+            print(f"  {c}: median {np.median(v):+.4f} km³/mo/cm, "
+                  f"{'consistent sign' if agree else 'SIGN FLIPS between ET products'}")
+            if not agree:
+                flips.append(c)
+
     if med < 5:
         print("  → the head-difference term explains almost nothing beyond a constant bias.")
-    elif not all((np.sign(results[c]) == np.sign(results[c]).iloc[0]).all() for c in a_cols):
+    elif flips:
         print("  → coefficients change sign between ET products: no consistent lateral-flux signal.")
+    elif mostly_at_bound:
+        print(f"  → {', '.join(mostly_at_bound)} sits at its bound for most products: "
+              "the data do not support that term.")
     else:
         print("  → a consistent lateral-flux signal is present across ET products.")

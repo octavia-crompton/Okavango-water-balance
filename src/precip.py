@@ -34,4 +34,5 @@ def ee_chirps_monthly(region, area_m2: float, start: str, end: str,
 def compute_chirps(region, area_m2: float, start: str, end: str,
                    csv_path: str | Path, run: bool = True) -> pd.DataFrame:
     from src.cache import load_or_compute
-    return load_or_compute(csv_path, lambda: ee_chirps_monthly(region, area_m2, start, end), run=run)
+    return load_or_compute(csv_path, lambda: ee_chirps_monthly(region, area_m2, start, end), run=run,
+                           start=start, end=end)
