@@ -16,7 +16,12 @@ Qin + P − ET − ΔS = residual          (residual = Qout + G + errors)
 ## Notebooks
 
 All five share the same structure and differ only in the domain. Each writes its
-CSVs and figures to `figures/ET comparison/<GEOM_TAG>/` (git-ignored).
+figures and maps to `figures/mass_balance/<GEOM_TAG>/` and its CSVs (including the
+cached Earth Engine products) and `geometry_info.txt` to
+`figures/mass_balance/<GEOM_TAG>/data/` (all git-ignored). The study-area map is
+`study_area_map.html` in every domain; map colours mean the same everywhere
+(green = budget domain, orange = lateral-flux proxy neighbours, purple = further
+reference block, red = excluded block, brown outline = delta polygon / Aral bbox).
 
 | Notebook | Domain | GEOM_TAG | Purpose |
 |---|---|---|---|
@@ -32,12 +37,16 @@ notebook and saved to `geometry_info.txt`.
 
 ## Running
 
-* Kernel: the notebooks are stored with the `ee-map` kernel
-  (`~/anaconda3/envs/ee-map`); they also run on the base anaconda environment.
-  Earth Engine must be authenticated (`src.gee_utils.ee_init`).
+* Kernel: the notebooks are stored with the `ee-map` kernelspec
+  (`~/anaconda3/envs/ee-map`), which also works headless. They run on the
+  `ipyflow` kernel too (`~/anaconda3/share/jupyter/kernels/ipyflow`, which runs
+  whichever `python` is first on `PATH`). Earth Engine must be
+  authenticated (`src.gee_utils.ee_init`).
 * `RUN_EE = False` (default) reads the Earth Engine products from the CSVs
-  cached in the figure folder and computes them only if a CSV is missing.
-  Set `RUN_EE = True` to force a recompute (~20 min per notebook).
+  cached in the domain's `data/` folder and computes them only if a CSV is missing.
+  Set `RUN_EE = True` to force a recompute (~20 min per notebook). A cached
+  CSV that does not reach the end of the window (`END` = start of the current
+  month) is still used, with a printed note.
 * GRACE, GLEAM, Mohembo and the balance itself never need Earth Engine.
 * Headless: `cd notebooks && jupyter nbconvert --to notebook --execute --inplace
   --ExecutePreprocessor.kernel_name=ee-map mass_balance_grace_<x>.ipynb`.
@@ -69,7 +78,10 @@ notebook and saved to `geometry_info.txt`.
 * **Lateral-flux terms** (`α × TWS head difference` between adjacent blocks)
   are fitted by bounded least squares on *monthly* residuals with an
   intercept; the reported improvement is relative to that bias-only null, and
-  α should keep one sign across ET products to mean anything. (Regressing
+  α should keep one sign across ET products to mean anything. That test only
+  applies to unbounded coefficients: for a sign-bounded one (e.g. `β ≤ 0`)
+  `summarize_fits` instead reports how many products leave it at its bound,
+  since a coefficient at the bound means the data wanted the forbidden sign. (Regressing
   cumulative residuals on cumulative head differences, as earlier versions
   did, mostly fitted each ET product's drift.)
 * The month grid ends at the last complete calendar month.
@@ -79,6 +91,10 @@ notebook and saved to `geometry_info.txt`.
 * The Mohembo record ends in February 2024, so delta-domain closure ends there.
 * MOD16 is about half the other products over the delta even after masking
   (82 % coverage); it is a known low bias of the product over wetlands.
+* Correlations between slowly varying monthly series (§12, AHDI vs the NW−NE
+  TWS difference) are tested with an effective sample size from the lag-1
+  autocorrelations (`src/serial_corr.py`); the naive p-value, which treats
+  every month as independent, is printed for comparison only.
 * The 3-block notebook's ensemble section (§13) fits 57 parameters in-sample
   and is sensitive to the month set; treat it as exploratory. The head-gradient
   regressions (§12) are scored by leave-one-out on autocorrelated months, which

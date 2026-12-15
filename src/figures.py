@@ -11,8 +11,9 @@ Usage (notebook or script)
                 source=__file__,          # or the notebook path
                 description="Mohembo daily-Q time series")
 
-The registry lives at ``figures/registry.txt`` and is appended to (or
-created) each time ``save_figure`` is called.  Each entry is one line:
+The registry lives at ``figures/registry.txt`` (tracked in git, unlike the
+figures). It holds one line per figure file: saving a figure again replaces its
+entry, so the registry lists each figure's latest save rather than a history:
 
     timestamp | filename | dpi dpi | size_bytes bytes | source | description
 """
@@ -46,32 +47,71 @@ def _ensure_registry() -> None:
         REGISTRY_FILE.write_text(_REGISTRY_HEADER + "\n")
 
 
+def _is_kernel_temp_file(fpath: str) -> bool:
+    """True for the temporary files IPython compiles notebook cells into."""
+    return "ipykernel_" in fpath
+
+
 def _guess_source() -> str:
-    """Best-effort detection of the calling notebook / script path."""
-    # Walk the stack looking for a frame whose file is NOT inside src/
+    """Best-effort detection of the calling notebook / script path.
+
+    Notebook cells run from temporary ``ipykernel_*`` files, which are never
+    reported; the notebook path comes from ``__vsc_ipynb_file__`` (VS Code),
+    ``__session__`` (Jupyter) or the ``JPY_SESSION_NAME`` environment variable.
+    """
     for info in inspect.stack():
         fpath = info.filename
         # Skip frames inside this package
         if "src/" in fpath and ("figures.py" in fpath or "__init__" in fpath):
             continue
-        # IPython / Jupyter kernels expose the notebook via the global
-        # __session__ or __vsc_ipynb_file__ (VS Code) variable.
         globs = info.frame.f_globals
         for key in ("__vsc_ipynb_file__", "__session__"):
             nb = globs.get(key)
             if nb:
                 return str(nb)
-        # Regular .py caller
-        if fpath and fpath != "<stdin>" and not fpath.startswith("<"):
+        # Regular .py caller (not a notebook cell's temporary file)
+        if fpath and fpath != "<stdin>" and not fpath.startswith("<") and not _is_kernel_temp_file(fpath):
             return fpath
-    return "<unknown>"
+    return os.environ.get("JPY_SESSION_NAME") or "<unknown notebook>"
+
+
+def _write_entry(line: str, name: str) -> None:
+    """Add *line* to the registry, replacing any earlier entry for figure *name*."""
+    kept = [l for l in REGISTRY_FILE.read_text().splitlines()
+            if l and (l.startswith("#") or _entry_name(l) != name)]
+    REGISTRY_FILE.write_text("\n".join(kept + [line]) + "\n")
+
+
+def _entry_name(line: str) -> str:
+    """Figure file name (second field) of a registry line."""
+    parts = line.split(" | ")
+    return parts[1].strip() if len(parts) > 1 else ""
+
+
+def compact_registry() -> int:
+    """Keep only the latest entry per figure file; returns the number of lines removed."""
+    _ensure_registry()
+    lines = [l for l in REGISTRY_FILE.read_text().splitlines() if l]
+    latest: dict[str, int] = {}
+    for i, l in enumerate(lines):
+        if not l.startswith("#"):
+            latest[_entry_name(l)] = i
+    kept = [l for i, l in enumerate(lines) if l.startswith("#") or latest.get(_entry_name(l)) == i]
+    REGISTRY_FILE.write_text("\n".join(kept) + "\n")
+    return len(lines) - len(kept)
 
 
 def _relative(path: str | Path) -> str:
     """Return a path relative to project root, if possible."""
+    resolved = Path(path).resolve()
     try:
-        return str(Path(path).resolve().relative_to(PROJECT_ROOT))
+        return str(resolved.relative_to(PROJECT_ROOT))
     except ValueError:
+        # macOS paths are case-insensitive: a notebook opened as …/okavango-water-balance/…
+        # is still inside …/Okavango-water-balance
+        root = str(PROJECT_ROOT).rstrip("/") + "/"
+        if str(resolved).casefold().startswith(root.casefold()):
+            return str(resolved)[len(root):]
         return str(path)
 
 
@@ -125,8 +165,7 @@ def save_figure(
         description,
     ])
 
-    with open(REGISTRY_FILE, "a") as fh:
-        fh.write(line + "\n")
+    _write_entry(line, str(Path(name)))
 
     print(f"Figure saved → {out_path}  ({size:,} bytes)")
     return out_path

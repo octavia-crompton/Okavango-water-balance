@@ -39,12 +39,13 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 import matplotlib.pyplot as plt
-from IPython.display import IFrame, display
+from IPython.display import display
 {extra_imports}
 from src.gee_utils import ee_init
 from src.grace_blocks import (discover_blocks, describe, neighbour_block, block_area_m2,
                               blocks_union, gdf_union, block_tws, domain_tws, tws_difference,
-                              ee_geometry, block_map)
+                              ee_geometry, block_map,
+                              DOMAIN_COLOUR, PROXY_COLOUR, SECONDARY_COLOUR, EXCLUDED_COLOUR, REF_COLOUR)
 from src.et_products import compute_et_products, et_wide, summarize
 from src.precip import compute_chirps
 from src.discharge import load_mohembo_monthly
@@ -65,15 +66,17 @@ END = pd.Timestamp.today().normalize().replace(day=1).strftime("%Y-%m-%d")   # l
 
 # ── Output ──
 GEOM_TAG = "{geom_tag}"
-FIG_DIR = Path("../figures/ET comparison") / GEOM_TAG
-FIG_DIR.mkdir(parents=True, exist_ok=True)
+FIG_DIR = Path("../figures/mass_balance") / GEOM_TAG     # figures and maps
+DATA_DIR = FIG_DIR / "data"                               # CSVs (incl. cached Earth Engine products)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# ── Earth Engine products: False = use the CSVs cached in FIG_DIR (computed if
+# ── Earth Engine products: False = use the CSVs cached in DATA_DIR (computed if
 #    missing); True = force a recompute (~20 min) ──
 RUN_EE = False
 
 print(f"Window : {{START}} → {{END}}")
 print(f"Figures: {{FIG_DIR.resolve()}}")
+print(f"Data   : {{DATA_DIR.resolve()}}")
 ''')
 
 
@@ -104,7 +107,7 @@ print(f"Domain area: {block_area_m2_/1e6:,.0f} km² (geodesic)   EE: {ee_area/1e
 
 ET_CELL = code('''
 df_et = compute_et_products(block_geom, block_area_m2_, START, END,
-                            csv_path=FIG_DIR / "et_monthly.csv", run=RUN_EE,
+                            csv_path=DATA_DIR / "et_monthly.csv", run=RUN_EE,
                             gleam_geom=block_union)
 display(summarize(df_et))
 et_mm_wide = et_wide(df_et, "et_mm_mean")
@@ -124,7 +127,7 @@ ET_DIAG_CELL = code('''
 delta_geom_ee = ee_geometry(delta_union)
 delta_area_m2 = block_area_m2(delta_union)
 df_et_delta = compute_et_products(delta_geom_ee, delta_area_m2, START, END,
-                                  csv_path=FIG_DIR / "et_monthly_delta_poly.csv", run=RUN_EE,
+                                  csv_path=DATA_DIR / "et_monthly_delta_poly.csv", run=RUN_EE,
                                   gleam_geom=delta_union)
 bp.plot_et_two_domains(et_mm_wide, et_wide(df_et_delta, "et_mm_mean"), DOMAIN_LABEL, "Delta polygon",
                        f"ET: {DOMAIN_LABEL} vs delta polygon (mm/month)",
@@ -134,7 +137,7 @@ plt.show()
 
 CHIRPS_CELL = code('''
 df_chirps = compute_chirps(block_geom, block_area_m2_, START, END,
-                           csv_path=FIG_DIR / "chirps_monthly.csv", run=RUN_EE)
+                           csv_path=DATA_DIR / "chirps_monthly.csv", run=RUN_EE)
 ''')
 
 GRACE_MD = md('''
@@ -148,7 +151,7 @@ put ~90 % of months one month early.
 
 GRACE_CELL = code('''
 df_tws = domain_tws(GRACE_NC, USE_BLOCKS)
-df_tws.to_csv(FIG_DIR / "grace_monthly.csv")
+df_tws.to_csv(DATA_DIR / "grace_monthly.csv")
 print(f"GRACE solutions: {len(df_tws)}  ({df_tws.index.min().date()} → {df_tws.index.max().date()})")
 bp.plot_tws_series({DOMAIN_LABEL: df_tws["TWS_cm"]}, f"GRACE TWS anomaly — {DOMAIN_LABEL}")
 plt.show()
@@ -252,9 +255,9 @@ bp.plot_rmse_heatmap(bal, results_2p, "{x1}", "{x2}", title=f"Monthly RMSE surfa
 
 def save_cell(qin: bool):
     return code(f'''
-write_outputs(bal, FIG_DIR, GEOM_TAG, USE_BLOCKS, qin={"q_mohembo" if qin else "None"})
-results_1p.to_csv(FIG_DIR / "lateral_flux_1p.csv", index=False)
-results_2p.to_csv(FIG_DIR / "lateral_flux_2p.csv", index=False)
+write_outputs(bal, DATA_DIR, GEOM_TAG, USE_BLOCKS, qin={"q_mohembo" if qin else "None"})
+results_1p.to_csv(DATA_DIR / "lateral_flux_1p.csv", index=False)
+results_2p.to_csv(DATA_DIR / "lateral_flux_2p.csv", index=False)
 ''')
 
 
@@ -296,9 +299,10 @@ SE_BLOCK = neighbour_block(NE_BLOCK, blocks, "S")
 print("Domain :", describe(NE_BLOCK))
 print("West   :", describe(NW_BLOCK))
 print("South  :", describe(SE_BLOCK))
-m = block_map(blocks, {"#1b9e77": USE_BLOCKS, "#d95f02": [NW_BLOCK, SE_BLOCK]}, ref_gdf=gdf,
-              center=(centroid.y, centroid.x), zoom_start=7, ref_name="Delta polygon")
-map_path = FIG_DIR / "study_area_map.html"; m.save(str(map_path))
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [NW_BLOCK, SE_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: NE block", PROXY_COLOUR: "Lateral-flux proxies: NW and SE blocks"},
+              ref_gdf=gdf, center=(centroid.y, centroid.x), ref_name="Delta polygon")
+m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
@@ -355,9 +359,10 @@ for lab, b in [("NE", NE_BLOCK), ("SE", SE_BLOCK), ("NW", NW_BLOCK), ("SW", SW_B
     print(f"{lab}: {describe(b)}")
 aligned = abs(NE_BLOCK["lon0"] - SE_BLOCK["lon0"]) < 1e-6 and abs(NE_BLOCK["lon1"] - SE_BLOCK["lon1"]) < 1e-6
 print("NE and SE share the same longitude extent:", aligned)
-m = block_map(blocks, {"#1b9e77": USE_BLOCKS, "#d95f02": [NW_BLOCK, SW_BLOCK]}, ref_gdf=gdf,
-              center=(centroid.y, centroid.x), zoom_start=7, ref_name="Delta polygon")
-map_path = FIG_DIR / "study_area_map.html"; m.save(str(map_path))
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [NW_BLOCK, SW_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: NE + SE blocks", PROXY_COLOUR: "Lateral-flux proxies: NW and SW blocks"},
+              ref_gdf=gdf, center=(centroid.y, centroid.x), ref_name="Delta polygon")
+m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
@@ -415,9 +420,11 @@ DOMAIN_LABEL = "Dry control cell"
 print("SE (delta)  :", describe(SE_BLOCK))
 print("Dry control :", describe(DRY_BLOCK), f" intersects delta: {DRY_BLOCK['intersects_ref']}")
 print("South       :", describe(SOUTH_BLOCK) if SOUTH_BLOCK else None)
-m = block_map(blocks, {"#d62728": USE_BLOCKS, "#1b9e77": [SE_BLOCK], "#d95f02": [SOUTH_BLOCK]}, ref_gdf=gdf,
-              center=(centroid.y - 2, centroid.x), zoom_start=6, ref_name="Delta polygon")
-map_path = FIG_DIR / "study_area_map_dry_control.html"; m.save(str(map_path))
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [SE_BLOCK, SOUTH_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: dry control cell",
+                      PROXY_COLOUR: "Flux proxies: SE delta block (north), block to the south"},
+              ref_gdf=gdf, center=(centroid.y - 2, centroid.x), ref_name="Delta polygon")
+m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
@@ -506,12 +513,13 @@ sys.path.insert(0, str(Path("..").resolve()))
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from IPython.display import IFrame, display
+from IPython.display import display
 from shapely.geometry import box as shapely_box
 
 from src.gee_utils import ee_init
 from src.grace_blocks import (discover_blocks, describe, neighbour_block, block_area_m2, blocks_union,
-                              block_tws, domain_tws, ee_geometry, block_map)
+                              block_tws, domain_tws, ee_geometry, block_map,
+                              DOMAIN_COLOUR, PROXY_COLOUR, SECONDARY_COLOUR, EXCLUDED_COLOUR, REF_COLOUR)
 from src.et_products import compute_et_products, et_wide, summarize
 from src.precip import compute_chirps
 from src.balance import assemble_balance, monthly_climatology, write_outputs
@@ -531,9 +539,10 @@ MIN_OVERLAP = 0.10          # keep blocks covering ≥ 10 % of the bbox
 START = "2002-04-01"
 END = pd.Timestamp.today().normalize().replace(day=1).strftime("%Y-%m-%d")   # last complete month
 GEOM_TAG = "grace_aral_sea"
-FIG_DIR = Path("../figures/ET comparison") / GEOM_TAG
-FIG_DIR.mkdir(parents=True, exist_ok=True)
-# ── Earth Engine products: False = use the CSVs cached in FIG_DIR (computed if
+FIG_DIR = Path("../figures/mass_balance") / GEOM_TAG     # figures and maps
+DATA_DIR = FIG_DIR / "data"                               # CSVs (incl. cached Earth Engine products)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+# ── Earth Engine products: False = use the CSVs cached in DATA_DIR (computed if
 #    missing); True = force a recompute (~20 min) ──
 RUN_EE = False
 DOMAIN_LABEL = "Aral Sea blocks"
@@ -558,11 +567,13 @@ print(f"\\nSelected (≥ {MIN_OVERLAP:.0%} overlap): {[b['block_id'] for b in US
 import folium
 ARAL_CENTER = ((ARAL_LAT_MIN + ARAL_LAT_MAX) / 2, (ARAL_LON_MIN + ARAL_LON_MAX) / 2)
 # Label every full-size block with its ID (thin rows/columns at the window edge are left unlabelled)
-m = block_map(blocks, {"#1b9e77": USE_BLOCKS}, center=ARAL_CENTER, zoom_start=5,
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS}, center=ARAL_CENTER, zoom_start=5, fit=False,   # overview of all blocks
+              legend={DOMAIN_COLOUR: f"Domain: blocks covering ≥ {MIN_OVERLAP:.0%} of the bbox",
+                      REF_COLOUR: "Aral Sea bbox (historical)"},
               labels={b["block_id"]: b["block_id"] for b in blocks if b["n_pixels"] >= 20})
-folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color="#8c2d04", weight=3,
+folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color=REF_COLOUR, weight=3,
                  fill=False, tooltip="Aral Sea bbox (historical)").add_to(m)
-m.save(str(FIG_DIR / "aral_sea_grace_map.html"))
+m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
@@ -577,7 +588,7 @@ half to the lake and open desert.
 '''),
         code('''
 df_et = compute_et_products(block_geom, block_area_m2_, START, END,
-                            csv_path=FIG_DIR / "et_monthly.csv", run=RUN_EE,
+                            csv_path=DATA_DIR / "et_monthly.csv", run=RUN_EE,
                             gleam_geom=block_union, africa=False)
 display(summarize(df_et))
 et_mm_wide = et_wide(df_et, "et_mm_mean")
@@ -654,16 +665,20 @@ for bid, why in RING_EXCLUDE.items():
 
 # Map: domain (green), ring blocks in the mean (orange), excluded ring blocks (red);
 # each labelled with its direction and TWS trend
-ring_labels = {bid: f"{ring_label[bid]}<br>{tws_trend(ring_tws[bid]):+.2f} cm/yr" for bid in RING}
-ring_labels.update({b["block_id"]: f"{b['block_id']} (domain)<br>{tws_trend(block_tws(GRACE_NC, b)):+.2f} cm/yr"
+# short labels (the legend says which ring blocks are excluded) so neighbouring labels do not overlap
+ring_labels = {bid: f"{bid} ({RING[bid][0]})<br>{tws_trend(ring_tws[bid]):+.2f} cm/yr" for bid in RING}
+ring_labels.update({b["block_id"]: f"{b['block_id']}<br>{tws_trend(block_tws(GRACE_NC, b)):+.2f} cm/yr"
                     for b in USE_BLOCKS})
-m_ring = block_map(blocks, {"#1b9e77": USE_BLOCKS,
-                            "#d95f02": [RING[bid][1] for bid in kept],
-                            "#d62728": [RING[bid][1] for bid in RING_EXCLUDE]},
-                   center=ARAL_CENTER, zoom_start=5, labels=ring_labels)
-folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color="#8c2d04", weight=3,
+m_ring = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS,
+                            PROXY_COLOUR: [RING[bid][1] for bid in kept],
+                            EXCLUDED_COLOUR: [RING[bid][1] for bid in RING_EXCLUDE]},
+                   legend={DOMAIN_COLOUR: "Domain", PROXY_COLOUR: "Ring blocks in the ring mean",
+                           EXCLUDED_COLOUR: f"Ring blocks excluded from the mean ({excl_txt})",
+                           REF_COLOUR: "Aral Sea bbox (historical)"},
+                   center=ARAL_CENTER, labels=ring_labels)
+folium.Rectangle(bounds=[[ARAL_LAT_MIN, ARAL_LON_MIN], [ARAL_LAT_MAX, ARAL_LON_MAX]], color=REF_COLOUR, weight=3,
                  fill=False, tooltip="Aral Sea bbox (historical)").add_to(m_ring)
-m_ring.save(str(FIG_DIR / "aral_sea_ring_map.html"))
+m_ring.save(str(FIG_DIR / "ring_map.html"))
 display(m_ring)
 
 bp.plot_tws_series({DOMAIN_LABEL: tws_dom, **{ring_label[bid]: s for bid, s in ring_tws.items()}},
@@ -767,9 +782,9 @@ if not resid_ok:
 '''),
         md("## 13 — Save outputs"),
         code('''
-write_outputs(bal, FIG_DIR, GEOM_TAG, USE_BLOCKS)
-per_product.to_csv(FIG_DIR / "per_product_balance.csv")
-tws_table.to_csv(FIG_DIR / "tws_domain_vs_neighbours.csv")
+write_outputs(bal, DATA_DIR, GEOM_TAG, USE_BLOCKS)
+per_product.to_csv(DATA_DIR / "per_product_balance.csv")
+tws_table.to_csv(DATA_DIR / "tws_domain_vs_neighbours.csv")
 '''),
     ]
     write("mass_balance_grace_aral_sea.ipynb", cells)

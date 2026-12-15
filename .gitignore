@@ -61,13 +61,13 @@ venv.bak/
 
 # Data and image folders
 DSWE_images/
-dswe-inman-lyons-points/
+okavango-water-balance-points/
 /data/
 archive
 
 # Figures – track the registry but not the images themselves
 /figures/*
-!/figures/registry.csv
+!/figures/registry.txt
 
 # Ignore src if needed
 # src/

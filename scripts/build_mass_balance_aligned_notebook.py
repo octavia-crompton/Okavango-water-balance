@@ -59,10 +59,12 @@ for lab, b in [("NE", NE_BLOCK), ("SE", SE_BLOCK), ("SW", SW_BLOCK), ("NW (proxy
                ("NW-of-NW (proxy)", NWNW_BLOCK)]:
     print(f"{lab:17s}: {describe(b) if b is not None else '— not found —'}")
 print(f"Delta polygon covered by the domain: {sum(b['frac_ref'] for b in USE_BLOCKS):.1%}")
-m = block_map(blocks, {"#1b9e77": USE_BLOCKS, "#d95f02": [NW_BLOCK], "#7570b3": [NWNW_BLOCK]}, ref_gdf=gdf,
-              center=(centroid.y, centroid.x), zoom_start=7, ref_name="Delta polygon")
-map_path = FIG_DIR / "study_area_map.html"; m.save(str(map_path))
-IFrame(src=str(map_path), width=800, height=500)
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [NW_BLOCK], SECONDARY_COLOUR: [NWNW_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: NE + SE + SW blocks", PROXY_COLOUR: "Lateral-flux proxy: NW block",
+                      SECONDARY_COLOUR: "Further proxy: block NW of the NW block"},
+              ref_gdf=gdf, center=(centroid.y, centroid.x), ref_name="Delta polygon")
+m.save(str(FIG_DIR / "study_area_map.html"))
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 ''')
 
 PROXY_MD = md(r'''
@@ -98,7 +100,9 @@ bal = assemble_balance(df_et, df_chirps, df_tws, block_area_m2_,
                        qin=q_mohembo,
                        extra={"NW_NE_diff_cm": df_nw_ne.set_index("date")["NW_NE_diff_cm"],
                               "SW_NW_diff_cm": df_sw_nw.set_index("date")["SW_NW_diff_cm"]},
-                       start=START, ds_scheme="centered")
+                       start=START, ds_scheme="centered",
+                       fill_tws_gap_months=1,       # interpolate single missing GRACE months
+                       min_et_products=4)         # ET median needs ≥ 4 products
 df_balance = bal.df
 xlim = (pd.Timestamp("2002-01-01"), bal.df.index.max())     # common x-range for time-series figures
 print(bal.summary())
@@ -257,6 +261,7 @@ ax3.grid(True, lw=0.2)
 
 ax1.set_xlim(xlim)
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_nw_ne_tws_vs_rainfall.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Plot SW−NW (3 panels) ──
@@ -285,6 +290,7 @@ ax3.grid(True, lw=0.2)
 
 ax1.set_xlim(xlim)
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_sw_nw_tws_vs_rainfall.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -328,6 +334,7 @@ labs = [l.get_label() for l in lns]
 ax1.legend(lns, labs)
 ax1.grid(True, lw=0.2)
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_dswe_flood_extent_monthly.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Monthly-mean head gradient climatology ──
@@ -355,6 +362,7 @@ ax.set_title("Monthly mean GRACE TWS head gradients")
 ax.legend()
 ax.grid(True, lw=0.2)
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_tws_gradients_monthly.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Monthly-mean CHIRPS rainfall climatology: Highlands vs Okavango ──
@@ -395,6 +403,7 @@ ax2.legend()
 ax2.grid(True, lw=0.2)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_rainfall_gradient_monthly.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -523,6 +532,7 @@ ax.set_title(f"Gradient comparison\n(Welch t-test p = {p_val:.3f})")
 ax.grid(True, lw=0.2, axis="y")
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_drought_year_rainfall_gradient.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -538,6 +548,11 @@ Then correlate the monthly index with the TWS gradient series (NW−NE and
 SW−NW) at lags 0–6 months.
 
 Do Angolan rainfall anomalies predict shifts in the regional water-storage gradient?
+
+Both series are strongly autocorrelated from month to month, so the months are not
+independent observations. Significance is judged with `p_adj`, which uses an
+effective sample size from the lag-1 autocorrelations (Bretherton et al. 1999);
+the naive `p` that counts every month as independent is shown for comparison only.
 ''')
 
 AHDI_CELL = code(r'''
@@ -545,6 +560,8 @@ AHDI_CELL = code(r'''
 # Compute SPI-like indices at 3, 6, and 12-month accumulation windows.
 # For each window k: rolling sum of P, then standardise by calendar-month
 # climatology of that rolling sum.  df_rain is a continuous monthly series.
+from src.serial_corr import pearson_effective_n
+
 SPI_WINDOWS = [3, 6, 12]
 
 for k in SPI_WINDOWS:
@@ -576,16 +593,25 @@ df_idx_clean = df_idx.dropna(subset=[f"AHDI_{max(SPI_WINDOWS)}"]).copy()
 print(f"Merged records: {len(df_idx_clean)}  "
       f"({df_idx_clean['date'].min().date()} → {df_idx_clean['date'].max().date()})")
 
+# ── Significance with autocorrelated months ──
+# Both series change slowly (each month is strongly correlated with the last), so
+# the months are not independent observations and a plain Pearson p-value is far
+# too small.  p_adj uses an effective sample size n_eff from the two lag-1
+# autocorrelations (Bretherton et al. 1999; src/serial_corr.py).  p_naive treats
+# every month as independent and is shown only for comparison.
+nwne_s = df_nw_ne.set_index("date")["NW_NE_diff_cm"]
+ahdi_s = {k: df_rain.set_index("date")[f"AHDI_{k}"] for k in SPI_WINDOWS}
+
 # ── Contemporaneous Pearson correlations (all windows) ──
 print("\n--- Contemporaneous r(AHDI_k, NW−NE) ---")
-print(f"{'Window':>8s}  |  {'r (p)':>18s}")
-print("-" * 35)
+print(f"{'Window':>8s} |      r  p_naive    p_adj     n  n_eff")
+print("-" * 50)
 for k in SPI_WINDOWS:
-    acol = f"AHDI_{k}"
-    sub = df_idx_clean.dropna(subset=[acol])
-    r1, p1 = stats.pearsonr(sub[acol], sub["NW_NE_diff_cm"])
-    s1 = "*" if p1 < 0.05 else " "
-    print(f"  {k:2d}-mo    | {r1:+.3f} ({p1:.4f}){s1}")
+    c = pearson_effective_n(ahdi_s[k], nwne_s)
+    s1 = "*" if c["p_adj"] < 0.05 else " "
+    print(f"  {k:2d}-mo   | {c['r']:+.3f}  {c['p_naive']:.4f}   {c['p_adj']:.4f}{s1}  "
+          f"{c['n']:4d}  {c['n_eff']:5.0f}")
+print("* p_adj < 0.05")
 
 # ── Lagged cross-correlation (AHDI_6 leads NW−NE by 0–6 months) ──
 # Shift on a FULL monthly grid, so "lag k" is always k calendar months (positional
@@ -594,16 +620,18 @@ max_lag = 6
 full_idx = pd.date_range(df_idx_clean["date"].min(), df_idx_clean["date"].max(), freq="MS")
 ahdi_full = df_rain.set_index("date")["AHDI"].reindex(full_idx)
 nwne_full = df_nw_ne.set_index("date")["NW_NE_diff_cm"].reindex(full_idx)   # NaN in GRACE gaps
-lag_rs, lag_ps, lag_ns = [], [], []
+lag_rs, lag_ps, lag_ps_naive, lag_ns, lag_neff = [], [], [], [], []
 for lag in range(max_lag + 1):
-    pair = pd.concat([ahdi_full.shift(lag), nwne_full], axis=1).dropna()
-    r, p = stats.pearsonr(pair.iloc[:, 0].values, pair.iloc[:, 1].values)
-    lag_rs.append(r)
-    lag_ps.append(p)
-    lag_ns.append(len(pair))
+    c = pearson_effective_n(ahdi_full.shift(lag), nwne_full)
+    lag_rs.append(c["r"])
+    lag_ps.append(c["p_adj"])                 # autocorrelation-adjusted
+    lag_ps_naive.append(c["p_naive"])
+    lag_ns.append(c["n"])
+    lag_neff.append(c["n_eff"])
 
 # ── Figure: dual-axis time series ──
-r6, p6 = stats.pearsonr(df_idx_clean["AHDI_6"], df_idx_clean["NW_NE_diff_cm"])
+_c6 = pearson_effective_n(ahdi_s[6], nwne_s)
+r6, p6 = _c6["r"], _c6["p_adj"]
 
 fig, ax1 = plt.subplots(figsize=(14, 5))
 
@@ -632,8 +660,9 @@ labs = [l.get_label() for l in lns]
 ax1.legend(lns, labs, loc="lower left", fontsize=9)
 
 ax1.set_title(f"AHDI-6 vs NW−NE GRACE TWS difference  "
-              f"(r = {r6:+.2f}, p = {p6:.3f})")
+              f"(r = {r6:+.2f}, p_adj = {p6:.3f})")
 fig.tight_layout()
+fig.savefig(FIG_DIR / "drivers_ahdi6_vs_nw_ne.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Scatter + lagged correlations ──
@@ -644,10 +673,10 @@ ax.scatter(df_idx_clean["AHDI"], df_idx_clean["NW_NE_diff_cm"], s=12, alpha=0.5,
 m, b = np.polyfit(df_idx_clean["AHDI"], df_idx_clean["NW_NE_diff_cm"], 1)
 xs = np.array([df_idx_clean["AHDI"].min(), df_idx_clean["AHDI"].max()])
 ax.plot(xs, m * xs + b, color="tab:blue", lw=1.5, ls="--")
-r0, p0 = stats.pearsonr(df_idx_clean["AHDI"], df_idx_clean["NW_NE_diff_cm"])
+r0, p0 = r6, p6                     # AHDI is AHDI_6
 ax.set_xlabel("AHDI-6 (σ)")
 ax.set_ylabel("NW − NE TWS (cm)")
-ax.set_title(f"AHDI-6 vs NW−NE (r={r0:+.2f}, p={p0:.3f})")
+ax.set_title(f"AHDI-6 vs NW−NE (r={r0:+.2f}, p_adj={p0:.3f})")
 ax.grid(True, lw=0.2)
 
 # Lagged correlation (AHDI_6 → NW−NE)
@@ -661,19 +690,22 @@ for i, (r, p) in enumerate(zip(lag_rs, lag_ps)):
 ax.axhline(0, lw=0.5, color="0.5", ls="--")
 ax.set_xlabel("Lag (months, AHDI-6 leads)")
 ax.set_ylabel("Pearson r")
-ax.set_title("Lagged correlation: AHDI-6 → NW−NE\n(large markers = p < 0.05)")
+ax.set_title("Lagged correlation: AHDI-6 → NW−NE\n(large markers = autocorrelation-adjusted p < 0.05)")
 ax.set_xticks(lags)
 ax.grid(True, lw=0.2)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_ahdi6_lagged_correlation.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Print lag table ──
-print("\nLag (mo)  |  NW−NE r (p)         n")
-print("-" * 38)
+print("\nLag (mo) |      r  p_naive    p_adj     n  n_eff")
+print("-" * 50)
 for i in range(max_lag + 1):
     sig = "*" if lag_ps[i] < 0.05 else " "
-    print(f"  {i:2d}      | {lag_rs[i]:+.3f} ({lag_ps[i]:.4f}){sig}  {lag_ns[i]:4d}")
+    print(f"  {i:2d}     | {lag_rs[i]:+.3f}  {lag_ps_naive[i]:.4f}   {lag_ps[i]:.4f}{sig}  "
+          f"{lag_ns[i]:4d}  {lag_neff[i]:5.0f}")
+print("* p_adj < 0.05 (effective sample size from lag-1 autocorrelation)")
 ''')
 
 PREDICT_MD1 = md(r'''
@@ -717,7 +749,9 @@ The target is `NW_NE_diff_cm`, the GRACE-derived TWS difference between the NW a
 PREDICT_NWNE_CELL = code(r'''
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import LeaveOneOut
+from sklearn.model_selection import LeaveOneOut, cross_val_predict
+from sklearn.pipeline import make_pipeline
+from sklearn.base import clone
 from sklearn.metrics import r2_score, mean_squared_error
 
 # ── Continuous monthly predictor table (rainfall + Mohembo discharge) ──
@@ -774,20 +808,15 @@ y = df_model["NW_NE_diff_cm"].values
 results = {}
 for name, feats in feature_sets.items():
     X = df_model[feats].values
-    scaler = StandardScaler()
-    X_sc = scaler.fit_transform(X)
-
-    loo = LeaveOneOut()
-    y_pred = np.full_like(y, np.nan)
-    for train_idx, test_idx in loo.split(X_sc):
-        reg = LinearRegression()
-        reg.fit(X_sc[train_idx], y[train_idx])
-        y_pred[test_idx] = reg.predict(X_sc[test_idx])
+    # Scaler inside the pipeline, so it is refitted on each LOO training set
+    model = make_pipeline(StandardScaler(), LinearRegression())
+    y_pred = cross_val_predict(model, X, y, cv=LeaveOneOut())
 
     r2_loo = r2_score(y, y_pred)
     rmse_loo = np.sqrt(mean_squared_error(y, y_pred))
 
-    reg_full = LinearRegression().fit(X_sc, y)
+    pipe_full = clone(model).fit(X, y)          # full-data fit, for coefficients
+    scaler, reg_full = pipe_full[0], pipe_full[-1]
     results[name] = {
         "feats": feats, "r2": r2_loo, "rmse": rmse_loo,
         "coefs": reg_full.coef_, "intercept": reg_full.intercept_,
@@ -859,6 +888,7 @@ for i, v in enumerate(r2s):
     ax.text(max(v, 0) + 0.005, i, f"{v:.3f}", va="center", fontsize=9)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_predict_nw_ne.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -889,20 +919,15 @@ feature_sets_sw = {
 results_sw = {}
 for name, feats in feature_sets_sw.items():
     X = df_model_sw[feats].values
-    scaler = StandardScaler()
-    X_sc = scaler.fit_transform(X)
-
-    loo = LeaveOneOut()
-    y_pred = np.full_like(y_sw, np.nan)
-    for train_idx, test_idx in loo.split(X_sc):
-        reg = LinearRegression()
-        reg.fit(X_sc[train_idx], y_sw[train_idx])
-        y_pred[test_idx] = reg.predict(X_sc[test_idx])
+    # Scaler inside the pipeline, so it is refitted on each LOO training set
+    model = make_pipeline(StandardScaler(), LinearRegression())
+    y_pred = cross_val_predict(model, X, y_sw, cv=LeaveOneOut())
 
     r2_loo = r2_score(y_sw, y_pred)
     rmse_loo = np.sqrt(mean_squared_error(y_sw, y_pred))
 
-    reg_full = LinearRegression().fit(X_sc, y_sw)
+    pipe_full = clone(model).fit(X, y_sw)       # full-data fit, for coefficients
+    scaler, reg_full = pipe_full[0], pipe_full[-1]
     results_sw[name] = {
         "feats": feats, "r2": r2_loo, "rmse": rmse_loo,
         "coefs": reg_full.coef_, "intercept": reg_full.intercept_,
@@ -974,6 +999,7 @@ for i, v in enumerate(r2s_sw):
     ax.text(max(v, 0) + 0.005, i, f"{v:.3f}", va="center", fontsize=9)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_predict_sw_nw.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -1080,30 +1106,30 @@ feature_sets_mem = {
 
 # ── LOO cross-validated Ridge regression (Ridge to handle collinearity) ──
 from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import cross_val_predict
+from sklearn.pipeline import make_pipeline
+from sklearn.base import clone
+
+RIDGE_ALPHAS = [0.01, 0.1, 1, 10, 100]
 
 results_mem = {}
 for name, feats in feature_sets_mem.items():
     X = df_mem[feats].values
-    scaler = StandardScaler()
-    X_sc = scaler.fit_transform(X)
-
-    # Quick α search via 5-fold CV, then LOO with best α
-    ridge_cv = GridSearchCV(Ridge(), {"alpha": [0.01, 0.1, 1, 10, 100]},
-                            cv=5, scoring="r2")
-    ridge_cv.fit(X_sc, y_mem)
-    best_alpha = ridge_cv.best_params_["alpha"]
-
-    loo = LeaveOneOut()
-    y_pred = np.full_like(y_mem, np.nan)
-    for train_idx, test_idx in loo.split(X_sc):
-        reg = Ridge(alpha=best_alpha)
-        reg.fit(X_sc[train_idx], y_mem[train_idx])
-        y_pred[test_idx] = reg.predict(X_sc[test_idx])
+    # Nested: the scaling and the 5-fold α search both happen inside each LOO
+    # training set, so no held-out month influences the model it is scored with.
+    # (Keep the 5-fold criterion: tuning α by leave-one-out instead would reward
+    # weak regularisation on these autocorrelated months and inflate LOO R².)
+    model = GridSearchCV(make_pipeline(StandardScaler(), Ridge()),
+                         {"ridge__alpha": RIDGE_ALPHAS}, cv=5, scoring="r2")
+    y_pred = cross_val_predict(model, X, y_mem, cv=LeaveOneOut())
 
     r2_loo = r2_score(y_mem, y_pred)
     rmse_loo = np.sqrt(mean_squared_error(y_mem, y_pred))
 
-    reg_full = Ridge(alpha=best_alpha).fit(X_sc, y_mem)
+    search_full = clone(model).fit(X, y_mem)    # full-data search, for α and coefficients
+    pipe_full = search_full.best_estimator_
+    scaler, reg_full = pipe_full[0], pipe_full[-1]
+    best_alpha = float(search_full.best_params_["ridge__alpha"])
     results_mem[name] = {
         "feats": feats, "r2": r2_loo, "rmse": rmse_loo,
         "coefs": reg_full.coef_, "intercept": reg_full.intercept_,
@@ -1117,7 +1143,7 @@ for name, feats in feature_sets_mem.items():
         results_mem[name]["ar1_slope"] = slope_raw
         results_mem[name]["ar1_intercept"] = intercept_raw
 
-    print(f"{name:45s}  n={len(feats):2d}  α={best_alpha:5.2f}  "
+    print(f"{name:45s}  n={len(feats):2d}  full-data α={best_alpha:6.2f}  "
           f"LOO R²={r2_loo:+.3f}  RMSE={rmse_loo:.2f} cm")
 
 # ── Best model ──
@@ -1125,7 +1151,7 @@ best_name_mem = max(results_mem, key=lambda k: results_mem[k]["r2"])
 best_mem = results_mem[best_name_mem]
 print(f"\n{'='*65}")
 print(f"Best: {best_name_mem}")
-print(f"  LOO R²={best_mem['r2']:.3f},  RMSE={best_mem['rmse']:.2f} cm,  Ridge α={best_mem['alpha']}")
+print(f"  LOO R²={best_mem['r2']:.3f},  RMSE={best_mem['rmse']:.2f} cm,  full-data Ridge α={best_mem['alpha']}")
 print(f"\nTop coefficients (standardised):")
 for feat, coef in sorted(zip(best_mem["feats"], best_mem["coefs"]),
                           key=lambda x: abs(x[1]), reverse=True)[:10]:
@@ -1178,6 +1204,7 @@ for i, v in enumerate(r2s):
     ax.text(max(v, 0) + 0.005, i, f"{v:.3f}", va="center", fontsize=8)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "drivers_predict_nw_ne_extended_memory.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -1411,6 +1438,7 @@ ax.grid(True, lw=0.2)
 ax.set_xlim(xlim)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "ensemble_et_by_water_input.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Weight table at dry / normal / wet × season ──
@@ -1433,6 +1461,7 @@ DSWE_FILL_CELL = code(r'''
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import LeaveOneOut, cross_val_predict
+from sklearn.pipeline import make_pipeline
 
 # ── Observed monthly DSWE (Landsat) ──
 _dswe_obs = df_landsat.set_index("date")["km2"].copy()
@@ -1487,15 +1516,15 @@ df_train = df_dswe.loc[train_mask].copy()
 X_train = df_train[feat_cols].values
 y_train = df_train["dswe_obs"].values
 
-scaler_dswe = StandardScaler()
-X_train_sc = scaler_dswe.fit_transform(X_train)
-
-# Ridge regression (α=10 for some regularisation)
-ridge_dswe = Ridge(alpha=10)
-ridge_dswe.fit(X_train_sc, y_train)
+# Ridge regression (α=10 for some regularisation).  The scaler sits inside the
+# pipeline, so the LOO estimate refits it on each training set.
+dswe_model = make_pipeline(StandardScaler(), Ridge(alpha=10))
 
 # LOO cross-validation for accuracy assessment
-y_loo = cross_val_predict(Ridge(alpha=10), X_train_sc, y_train, cv=LeaveOneOut())
+y_loo = cross_val_predict(dswe_model, X_train, y_train, cv=LeaveOneOut())
+
+# Final model on all observed months (used for gap-filling below)
+dswe_model.fit(X_train, y_train)
 rmse_loo_dswe = np.sqrt(np.mean((y_train - y_loo)**2))
 ss_res = np.sum((y_train - y_loo)**2)
 ss_tot = np.sum((y_train - y_train.mean())**2)
@@ -1507,7 +1536,7 @@ print(f"Mean DSWE = {y_train.mean():.0f} km²,  std = {y_train.std():.0f} km²")
 
 # Feature importances (standardised coefficients)
 print(f"\nFeature coefficients (standardised):")
-for fname, coef in sorted(zip(feat_cols, ridge_dswe.coef_), key=lambda x: -abs(x[1])):
+for fname, coef in sorted(zip(feat_cols, dswe_model[-1].coef_), key=lambda x: -abs(x[1])):
     print(f"  {fname:18s}  {coef:+.1f}")
 
 # ── Predict missing months ──
@@ -1516,8 +1545,7 @@ pred_mask = df_dswe["dswe_obs"].isna() & df_dswe[feat_cols].notna().all(axis=1)
 n_predicted = pred_mask.sum()
 
 X_pred = df_dswe.loc[pred_mask, feat_cols].values
-X_pred_sc = scaler_dswe.transform(X_pred)
-dswe_predicted = ridge_dswe.predict(X_pred_sc)
+dswe_predicted = dswe_model.predict(X_pred)
 # Clip to physical range
 dswe_predicted = np.clip(dswe_predicted, 0, 15000)
 
@@ -1567,6 +1595,7 @@ ax.set_xlim(lims); ax.set_ylim(lims)
 ax.grid(True, lw=0.2)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "ensemble_dswe_gap_fill.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Export filled series for use in the ensemble cell below ──
@@ -1773,6 +1802,7 @@ ax.legend(fontsize=8)
 ax.grid(True, lw=0.2)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "ensemble_et_by_flood_extent.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 # ── Weight table ──
@@ -1940,6 +1970,7 @@ ax.legend(fontsize=8)
 ax.grid(True, lw=0.2)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "ensemble_et_constant_weights.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 
@@ -2055,6 +2086,7 @@ ax2.grid(True, lw=0.2)
 ax2.set_xlim(xlim)
 
 plt.tight_layout()
+fig.savefig(FIG_DIR / "darcy_upper_bound.png", dpi=160, bbox_inches="tight")
 plt.show()
 ''')
 

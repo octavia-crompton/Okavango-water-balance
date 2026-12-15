@@ -143,6 +143,6 @@ ds["v_normal"].plot(cmap="RdBu_r", robust=True)
 
 - Analysis utilities live in `src/okavango_fronts.py` — extend there rather than duplicating in notebooks.
 - GEE/GCS helpers live in `src/gee_utils.py`.
-- Figure paths are tracked in `figures/registry.csv` via `src/figures.py`.
+- Figure paths are tracked in `figures/registry.txt` via `src/figures.py`.
 - Install the package in editable mode (`pip install -e .`) so `from src.X import Y` works from any notebook.
 

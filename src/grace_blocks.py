@@ -295,15 +295,45 @@ def ee_geometry(blocks_or_geom, geodesic: bool = True):
 # ---------------------------------------------------------------------------
 # Map
 # ---------------------------------------------------------------------------
+# One meaning per colour in every notebook's map
+DOMAIN_COLOUR = "#1b9e77"      # blocks in the budget domain
+PROXY_COLOUR = "#d95f02"       # neighbours used as lateral-flux / comparison proxies
+SECONDARY_COLOUR = "#7570b3"   # further reference blocks (e.g. the block NW of the NW proxy)
+EXCLUDED_COLOUR = "#d62728"    # blocks deliberately left out of an average
+REF_COLOUR = "#8c2d04"         # reference outline (delta polygon, Aral Sea bbox)
+
+
+def _legend_html(items: Sequence[tuple[str, str, bool]]) -> str:
+    """Fixed-position legend; items are ``(colour, label, filled)``."""
+    from html import escape
+
+    rows = "".join(
+        f'<div><span style="display:inline-block;width:14px;height:10px;margin-right:6px;'
+        f'vertical-align:middle;border:2px solid {c};background:{c + "40" if filled else "transparent"}">'
+        f'</span>{escape(label)}</div>'
+        for c, label, filled in items)
+    return ('<div style="position:fixed;bottom:28px;left:10px;z-index:1000;background:rgba(255,255,255,.92);'
+            'padding:6px 9px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.35);'
+            f'font:12px/18px sans-serif;color:#222">{rows}</div>')
+
+
 def block_map(blocks: Sequence[dict], highlight: dict[str, Sequence[dict]] | None = None,
               ref_gdf=None, center=None, zoom_start: int = 7, ref_name: str = "Reference polygon",
-              labels: dict[str, str] | None = None):
+              labels: dict[str, str] | None = None, legend: dict[str, str] | None = None,
+              fit: bool = True):
     """Folium map of all blocks with optional highlighted groups.
 
-    ``highlight`` maps a colour (hex) to a list of blocks, e.g.
-    ``{"#1b9e77": USE_BLOCKS, "#d62728": [SOUTH_BLOCK]}``.
+    ``highlight`` maps a colour (hex) to a list of blocks; use the module colours
+    so each colour means the same thing in every notebook, e.g.
+    ``{DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [NW_BLOCK]}``.
+    ``legend`` maps those colours to legend text (the reference polygon is added
+    automatically when ``ref_gdf`` is given; a ``REF_COLOUR`` entry is drawn as an
+    outline, for reference shapes the caller adds itself).
     ``labels`` maps ``block_id`` to text drawn permanently at the block centre
     (tooltips still give every block's full description on hover).
+    ``fit``: zoom to the highlighted blocks and the reference polygon, so none is
+    cut off; ``center``/``zoom_start`` then only set the initial view. Pass
+    ``fit=False`` to keep a fixed overview.
     """
     import folium
 
@@ -321,7 +351,7 @@ def block_map(blocks: Sequence[dict], highlight: dict[str, Sequence[dict]] | Non
     if ref_gdf is not None:
         folium.GeoJson(
             ref_gdf.__geo_interface__, name=ref_name,
-            style_function=lambda f: {"color": "#8c2d04", "weight": 3, "fillOpacity": 0.15},
+            style_function=lambda f: {"color": REF_COLOUR, "weight": 3, "fillOpacity": 0.15},
         ).add_to(m)
 
     colour_of: dict[str, str] = {}
@@ -348,11 +378,29 @@ def block_map(blocks: Sequence[dict], highlight: dict[str, Sequence[dict]] | Non
             b = by_id.get(bid)
             if b is None:
                 continue
-            colour = colour_of.get(bid, "#555555")
-            html = (f'<div style="transform:translate(-50%,-50%);white-space:nowrap;text-align:center;'
-                    f'font:bold 12px sans-serif;color:{colour};text-shadow:0 0 3px #fff,0 0 3px #fff">'
+            # dark text with a white halo stays readable on any fill colour and on imagery
+            html = ('<div style="transform:translate(-50%,-50%);white-space:nowrap;text-align:center;'
+                    'font:bold 12px/15px sans-serif;color:#222;'
+                    'text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff">'
                     f'{text}</div>')
             folium.Marker([b["clat"], b["clon"]], icon=folium.DivIcon(html=html, icon_size=(0, 0))).add_to(lg)
         lg.add_to(m)
+
+    if fit:
+        boxes = [(b["lat0"], b["lon0"], b["lat1"], b["lon1"])
+                 for group in (highlight or {}).values() for b in group if b is not None]
+        if ref_gdf is not None:
+            x0, y0, x1, y1 = ref_gdf.to_crs(epsg=4326).total_bounds
+            boxes.append((y0, x0, y1, x1))
+        if boxes:
+            m.fit_bounds([[min(b[0] for b in boxes), min(b[1] for b in boxes)],
+                          [max(b[2] for b in boxes), max(b[3] for b in boxes)]], padding=(20, 20))
+
+    if legend or ref_gdf is not None:
+        # REF_COLOUR entries (e.g. a bbox drawn by the caller) are outlines, the rest filled blocks
+        items = [(c, text, c != REF_COLOUR) for c, text in (legend or {}).items()]
+        if ref_gdf is not None:
+            items.append((REF_COLOUR, ref_name, False))
+        m.get_root().html.add_child(folium.Element(_legend_html(items)))
     folium.LayerControl(collapsed=False).add_to(m)
     return m
