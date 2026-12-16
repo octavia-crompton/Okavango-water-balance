@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_mass_balance_notebooks import (md, code, setup_cell, DELTA_CELL, DISCOVER_CELL, EE_GEOM_CELL, ET_CELL,
                              ET_DIAG_MD, ET_DIAG_CELL, CHIRPS_CELL, GRACE_MD, GRACE_CELL, MOHEMBO_CELL,
-                             BALANCE_MD, plots_cell, PER_MODEL_CELL, TUNING_MD, tuning_cells, save_cell,
+                             BALANCE_MD, plots_md, PLOTS_CELL, rank_md, RANK_CELL, DELTA_RANK_NOTE, PER_MODEL_CELL, TUNING_MD, tuning_cells, save_cell,
                              write, with_heading)
 
 # ---------------------------------------------------------------------------
@@ -30,8 +30,8 @@ $$Q_{in} + P - ET - \Delta S = Q_{out} + G \;(\text{residual})$$
 The pipeline lives in `src/` (`grace_blocks`, `et_products`, `precip`, `discharge`,
 `balance`, `lateral_flux`, `balance_plots`); this notebook chooses the geometry,
 calls it, and then keeps the analyses that are unique to this domain: what drives
-the NW−NE and SW−NW TWS head gradients (§12), regime-adaptive ensemble ET (§13)
-and a Darcy upper bound on lateral subsurface flux (§14).
+the NW−NE and SW−NW TWS head gradients (§13), regime-adaptive ensemble ET (§14)
+and a Darcy upper bound on lateral subsurface flux (§15).
 ''')
 
 SELECT_CELL = code(r'''
@@ -190,10 +190,10 @@ print(tbl.pivot(index="ET_model", columns="period", values="txt")[periods].to_st
 ''')
 
 # ---------------------------------------------------------------------------
-# §12 — drivers of the head gradients (old cells 24 (2nd half), 25, 29–37)
+# §13 — drivers of the head gradients (old cells 24 (2nd half), 25, 29–37)
 # ---------------------------------------------------------------------------
 DRIVERS_MD = md(r'''
-## 12 — What drives the TWS head gradients?
+## 13 — What drives the TWS head gradients?
 
 The NW−NE and SW−NW head differences are the regressors of the lateral-flux
 model above.  This section asks what controls them: regional rainfall
@@ -1209,10 +1209,10 @@ plt.show()
 ''')
 
 # ---------------------------------------------------------------------------
-# §13 — regime-adaptive ensemble ET (old cells 50–55)
+# §14 — regime-adaptive ensemble ET (old cells 50–55)
 # ---------------------------------------------------------------------------
 ENSEMBLE_MD = md(r'''
-## 13 — Regime-adaptive weighted ensemble ET
+## 14 — Regime-adaptive weighted ensemble ET
 
 Each ET model $i$ receives a softmax weight that varies continuously with
 the monthly water input $z_t = Q_{\text{in},t} + P_t$:
@@ -1975,10 +1975,10 @@ plt.show()
 ''')
 
 # ---------------------------------------------------------------------------
-# §14 — Darcy upper bound (old cells 56–57)
+# §15 — Darcy upper bound (old cells 56–57)
 # ---------------------------------------------------------------------------
 DARCY_MD = md(r'''
-## 14 — Darcy upper bound on lateral subsurface efflux
+## 15 — Darcy upper bound on lateral subsurface efflux
 
 Independent estimate using published Kalahari aquifer hydraulic conductivity
 and the GRACE-derived head gradient between NW and NE mascon blocks:
@@ -2103,10 +2103,12 @@ def build_aligned():
         PROXY_MD, PROXY_CELL,
         md("## 7 — Mohembo inflow"), MOHEMBO_CELL,
         with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"), BALANCE_CELL,
-        md("## 9 — Mass-balance plots"), plots_cell(True),
-        md("## 10 — Per-ET-product diagnostics"), PER_MODEL_CELL, REGIME_MD, REGIME_CELL,
-        TUNING_MD, *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
-        md("## 11 — Save outputs"), save_cell(True),
+        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(DELTA_RANK_NOTE), RANK_CELL,
+        REGIME_MD, REGIME_CELL,
+        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
+        with_heading(TUNING_MD, "## 11 — Tunable lateral-flux terms"),
+        *tuning_cells("NW_NE_diff_cm", "SW_NW_diff_cm", "S_NW − S_NE", "S_SW − S_NW", beta_le_0=False),
+        md("## 12 — Save outputs"), save_cell(True),
         DRIVERS_MD, RAIN_PLOTS_CELL, CLIM_CELL,
         DROUGHT_MD, DROUGHT_CELL,
         AHDI_MD, AHDI_CELL,

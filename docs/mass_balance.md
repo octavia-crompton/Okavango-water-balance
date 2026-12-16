@@ -25,7 +25,7 @@ reference block, red = excluded block, brown outline = delta polygon / Aral bbox
 
 | Notebook | Domain | GEOM_TAG | Purpose |
 |---|---|---|---|
-| `mass_balance_grace_3block.ipynb` | NE + SE + SW blocks, 98 % of the delta polygon | `grace_3block` | **Primary delta budget**; also the head-gradient drivers (§12), regime-adaptive ensemble ET (§13) and a Darcy bound on subsurface flux (§14) |
+| `mass_balance_grace_3block.ipynb` | NE + SE + SW blocks, 98 % of the delta polygon | `grace_3block` | **Primary delta budget**; also the head-gradient drivers (§13), regime-adaptive ensemble ET (§14) and a Darcy bound on subsurface flux (§15) |
 | `mass_balance_grace_2east.ipynb` | NE + SE blocks, 94 % | `grace_2block_east` | Delta budget without the sparsely covered SW block |
 | `mass_balance_grace_1block_ne.ipynb` | NE block only, 61 % | `grace_1block_ne` | Delta core |
 | `mass_balance_grace_dry_control.ipynb` | block south of the SE block (Kalahari) | `grace_dry_control` | Null test: no inflow, `P − ET ≈ ΔS` |
@@ -75,6 +75,18 @@ notebook and saved to `geometry_info.txt`.
   overlapping images; months with under 75 % of their days covered are masked.
 * **The ET median needs ≥ 4 products** (`min_et_products`). Coverage is 7–8
   products through 2024, 4 in 2025 and 3 in 2026.
+* **The balance plots use one ET product, FLDAS** (`PLOT_ET`), in all five
+  notebooks, including the seasonality plots; the median is kept for the saved
+  CSVs and the summaries, and tuning runs on every product. FLDAS has the lowest
+  monthly residual RMSE on the dry control cell, the only domain whose balance
+  should close. Each notebook prints the ranking (`et_product_skill`, on the
+  months every product with ≥ 75 % coverage reports) for reference. Two cautions:
+  FLDAS is forced with CHIRPS, the same P as the balance, so the test is not
+  independent; and it has no river flooding, so it may underestimate wetland ET.
+* **SSEBop v5 (MODIS) ends in May 2022** on Earth Engine. Its successor (v6,
+  VIIRS, 2012 onward) is not spliced on: over the 124 shared months it differs by
+  −14 % (dry control) to +27 % (NE block), with a different seasonal cycle.
+  SSEBop's May 2022 value over the Aral Sea (110 mm) is masked in that notebook.
 * **Lateral-flux terms** (`α × TWS head difference` between adjacent blocks)
   are fitted by bounded least squares on *monthly* residuals with an
   intercept; the reported improvement is relative to that bias-only null, and
@@ -91,13 +103,13 @@ notebook and saved to `geometry_info.txt`.
 * The Mohembo record ends in February 2024, so delta-domain closure ends there.
 * MOD16 is about half the other products over the delta even after masking
   (82 % coverage); it is a known low bias of the product over wetlands.
-* Correlations between slowly varying monthly series (§12, AHDI vs the NW−NE
+* Correlations between slowly varying monthly series (§13, AHDI vs the NW−NE
   TWS difference) are tested with an effective sample size from the lag-1
   autocorrelations (`src/serial_corr.py`); the naive p-value, which treats
   every month as independent, is printed for comparison only.
-* The 3-block notebook's ensemble section (§13) fits 57 parameters in-sample
+* The 3-block notebook's ensemble section (§14) fits 57 parameters in-sample
   and is sensitive to the month set; treat it as exploratory. The head-gradient
-  regressions (§12) are scored by leave-one-out on autocorrelated months, which
+  regressions (§13) are scored by leave-one-out on autocorrelated months, which
   is optimistic.
 * GRDC stations 1357530 (Boro Junction) and 1357535 (Pantoon Site) carry an
   identical daily record from 1969 to 2016.

@@ -117,7 +117,7 @@ def plot_balance_panels(bal: Balance, title_prefix: str, save=None):
     ax.legend(fontsize="small")
     ax.grid(True, lw=0.2)
     ax = axes[1]
-    ax.plot(df.index, df["ET_mm"], lw=1, color=C_ET, label="ET (median of products)")
+    ax.plot(df.index, df["ET_mm"], lw=1, color=C_ET, label=f"ET ({bal.et_source})")
     ax.fill_between(df.index, 0, df["ET_mm"].fillna(0), where=df["ET_mm"].notna(), alpha=0.15, color=C_ET)
     ax.set_ylabel("mm / month")
     ax.set_title(f"{title_prefix} — ET")
@@ -150,7 +150,7 @@ def plot_terms(bal: Balance, title: str, save=None, window: int = 3):
     if bal.has_qin:
         terms["Qin (Mohembo)"] = (df["Qin_km3"], C_Q, "-")
     terms["P (CHIRPS)"] = (df["P_km3"], C_P, "--")
-    terms["−ET (median)"] = (-df["ET_km3"], "#8856a7", "-.")
+    terms[f"−ET ({bal.et_source})"] = (-df["ET_km3"], "#8856a7", "-.")
     terms[f"ΔS (GRACE, {bal.ds_scheme})"] = (df["dS_km3"], C_DS, ":")
     ds_label = f"ΔS (GRACE, {bal.ds_scheme})"
     fig, ax = plt.subplots(figsize=(13, 5))

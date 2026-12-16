@@ -49,7 +49,8 @@ from src.grace_blocks import (discover_blocks, describe, neighbour_block, block_
 from src.et_products import compute_et_products, et_wide, summarize
 from src.precip import compute_chirps
 from src.discharge import load_mohembo_monthly
-from src.balance import assemble_balance, monthly_climatology, write_outputs
+from src.balance import (assemble_balance, et_product_skill, monthly_climatology, with_et_product,
+                         write_outputs)
 from src.lateral_flux import per_model_fits, summarize_fits
 from src import balance_plots as bp
 
@@ -73,6 +74,10 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # ── Earth Engine products: False = use the CSVs cached in DATA_DIR (computed if
 #    missing); True = force a recompute (~20 min) ──
 RUN_EE = False
+
+# ── ET product in the balance plots: the same in every mass-balance notebook.
+#    Chosen on the dry control cell, the only domain whose balance should close ──
+PLOT_ET = "FLDAS_Evap"
 
 print(f"Window : {{START}} → {{END}}")
 print(f"Figures: {{FIG_DIR.resolve()}}")
@@ -203,13 +208,62 @@ df_balance.tail(6)
 ''')
 
 
-def plots_cell(has_qin: bool):
-    return code(f'''
-bp.plot_balance_panels(bal, DOMAIN_LABEL, save=FIG_DIR / "mass_balance_panels.png"); plt.show()
-bp.plot_terms(bal, f"Monthly mass-balance terms [{{GEOM_TAG}}]", save=FIG_DIR / "mass_balance_terms.png"); plt.show()
-bp.plot_cumulative(bal, f"Cumulative mass balance [{{GEOM_TAG}}]", save=FIG_DIR / "cumulative_sums.png"); plt.show()
+PLOTS_CELL = code('''
+bp.plot_balance_panels(bal_plot, f"{DOMAIN_LABEL} (ET = {PLOT_ET})",
+                       save=FIG_DIR / "mass_balance_panels.png"); plt.show()
+bp.plot_terms(bal_plot, f"Monthly mass-balance terms [{GEOM_TAG}, ET = {PLOT_ET}]",
+              save=FIG_DIR / "mass_balance_terms.png"); plt.show()
+bp.plot_cumulative(bal_plot, f"Cumulative mass balance [{GEOM_TAG}, ET = {PLOT_ET}]",
+                   save=FIG_DIR / "cumulative_sums.png"); plt.show()
 ''')
 
+
+def plots_md(heading):
+    return md(f'''
+{heading}
+
+ET here is the single product `PLOT_ET` (FLDAS), the same in every mass-balance
+notebook, instead of the ensemble median.  Closure months are those where it and
+every other term exist, so the 4-product minimum does not apply.
+''')
+
+
+DRY_RANK_NOTE = '''This cell has no inflow, so the residual $P - ET - \\Delta S$ should be ≈ 0 and
+its RMSE is a fair test of each product.  `PLOT_ET`, used for the balance plots in
+every mass-balance notebook, was chosen from this table.  FLDAS is forced with CHIRPS
+rainfall, the same $P$ as here, so its advantage is not fully independent.'''
+
+DELTA_RANK_NOTE = '''**This is a reference, not a selection.**  The residual here also contains outflow
+and lateral exchange, so it should not be zero.  `PLOT_ET` was chosen on the dry
+control cell, where the balance should close.  FLDAS has no river flooding, so it may
+underestimate ET from the flooded wetland.'''
+
+ARAL_RANK_NOTE = '''**This is a reference, not a selection.**  The residual here also contains the
+unmeasured river inflow, so it should be negative rather than zero.  `PLOT_ET` was
+chosen on the dry control cell, where the balance should close.'''
+
+
+def rank_md(note):
+    return md(f'''
+### ET products ranked by monthly residual
+
+{note}
+
+RMSE includes the bias and is taken over the **same months** for every product:
+those reported by all products that cover at least 75 % of the months with the other
+terms.  Products below that are listed last (`eligible = False`).  A positive bias
+means ET is too low to balance the other terms.
+''')
+
+
+RANK_CELL = code('''
+et_skill = et_product_skill(bal, min_coverage=0.75)
+et_skill.to_csv(DATA_DIR / "et_product_skill.csv")
+bal_plot = with_et_product(bal, PLOT_ET)
+print(f"Lowest RMSE here: {et_skill.index[0]};  used in the balance plots: {PLOT_ET} "
+      f"(rank {et_skill.index.get_loc(PLOT_ET) + 1} of {int(et_skill['eligible'].sum())} eligible)")
+et_skill.round(3)
+''')
 
 PER_MODEL_CELL = code('''
 bp.plot_per_model_cumulative(bal, DOMAIN_LABEL, fig_dir=FIG_DIR); plt.show()
@@ -322,10 +376,11 @@ bp.plot_tws_pair(df_ne_se, df_ne_se.columns[0], df_ne_se.columns[1], "NE_SE_diff
         with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"),
         balance_cell(True, '"NW_NE_diff_cm": df_nw_ne["NW_NE_diff_cm"], "NE_SE_diff_cm": df_ne_se["NE_SE_diff_cm"]',
                      "Qin + P − ET − ΔS  (= Qout + G)"),
-        md("## 9 — Mass-balance plots"), plots_cell(True),
-        md("## 10 — Per-ET-product diagnostics"), PER_MODEL_CELL,
-        TUNING_MD, *tuning_cells("NW_NE_diff_cm", "NE_SE_diff_cm", "S_NW − S_NE", "S_NE − S_SE"),
-        md("## 11 — Save outputs"), save_cell(True),
+        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(DELTA_RANK_NOTE), RANK_CELL,
+        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
+        with_heading(TUNING_MD, "## 11 — Tunable lateral-flux terms"),
+        *tuning_cells("NW_NE_diff_cm", "NE_SE_diff_cm", "S_NW − S_NE", "S_NE − S_SE"),
+        md("## 12 — Save outputs"), save_cell(True),
     ]
     write("mass_balance_grace_1block_ne.ipynb", cells)
 
@@ -382,10 +437,11 @@ bp.plot_tws_pair(df_sw_se, df_sw_se.columns[0], df_sw_se.columns[1], "SW_SE_diff
         with_heading(BALANCE_MD, "## 8 — Mass-balance assembly"),
         balance_cell(True, '"NW_NE_diff_cm": df_nw_ne["NW_NE_diff_cm"], "SW_SE_diff_cm": df_sw_se["SW_SE_diff_cm"]',
                      "Qin + P − ET − ΔS  (= Qout + G)"),
-        md("## 9 — Mass-balance plots"), plots_cell(True),
-        md("## 10 — Per-ET-product diagnostics"), PER_MODEL_CELL,
-        TUNING_MD, *tuning_cells("NW_NE_diff_cm", "SW_SE_diff_cm", "S_NW − S_NE", "S_SW − S_SE", beta_le_0=False),
-        md("## 11 — Save outputs"), save_cell(True),
+        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(DELTA_RANK_NOTE), RANK_CELL,
+        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
+        with_heading(TUNING_MD, "## 11 — Tunable lateral-flux terms"),
+        *tuning_cells("NW_NE_diff_cm", "SW_SE_diff_cm", "S_NW − S_NE", "S_SW − S_SE", beta_le_0=False),
+        md("## 12 — Save outputs"), save_cell(True),
     ]
     write("mass_balance_grace_2east.ipynb", cells)
 
@@ -408,7 +464,9 @@ so the residual $P - ET - \\Delta S$ should be ~0 with no seasonal signature.
 (This notebook supersedes `mass_balance_grace_dry_pixel.ipynb`, which analysed
 the identical block.)  Pipeline: `src/` modules.
 '''),
-        md("## 1 — Setup"), setup_cell("grace_dry_control"), DELTA_CELL,
+        md("## 1 — Setup"),
+        setup_cell("grace_dry_control"),
+        DELTA_CELL,
         md("## 2 — Discover GRACE mascon blocks & select the dry control cell"), DISCOVER_CELL,
         code('''
 SE_BLOCK = [b for b in delta_blocks if b["quadrant"] == "SE"][0]
@@ -443,11 +501,12 @@ bp.plot_tws_pair(df_dc_s, df_dc_s.columns[0], df_dc_s.columns[1], "DC_S_diff_cm"
         with_heading(BALANCE_MD, "## 7 — Mass-balance assembly"),
         balance_cell(False, '"N_DC_diff_cm": df_n_dc["N_DC_diff_cm"], "DC_S_diff_cm": df_dc_s["DC_S_diff_cm"]',
                      "P − ET − ΔS  (should be ≈ 0 for a closed cell)"),
-        md("## 8 — Mass-balance plots"), plots_cell(False),
-        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL,
-        TUNING_MD, *tuning_cells("N_DC_diff_cm", "DC_S_diff_cm", "S_N − S_DC", "S_DC − S_S"),
-        md("## 10 — Save outputs"), save_cell(False),
-        md("## 11 — Compare with the delta blocks (TWS)"),
+        md("## 8 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(DRY_RANK_NOTE), RANK_CELL,
+        plots_md("## 9 — Mass-balance plots"), PLOTS_CELL,
+        with_heading(TUNING_MD, "## 10 — Tunable lateral-flux terms"),
+        *tuning_cells("N_DC_diff_cm", "DC_S_diff_cm", "S_N − S_DC", "S_DC − S_S"),
+        md("## 11 — Save outputs"), save_cell(False),
+        md("## 12 — Compare with the delta blocks (TWS)"),
         code('''
 tws_cmp = {"NE (delta core)": block_tws(GRACE_NC, NE_BLOCK),
            "SE (downstream delta)": block_tws(GRACE_NC, SE_BLOCK),
@@ -458,21 +517,21 @@ for k, s in tws_cmp.items():
     print(f"{k:24s} std = {s.std():.2f} cm")
 print(f"Dry control has {tws_cmp['Dry control'].std() / tws_cmp['NE (delta core)'].std():.0%} of the NE block's TWS variability")
 '''),
-        md("## 12 — Seasonality"),
+        md("## 13 — Seasonality"),
         code('''
-clim = monthly_climatology(bal.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
+clim = monthly_climatology(bal_plot.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
 bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
-                    "Dry control cell — monthly climatology (closure months)", save=FIG_DIR / "climatology.png")
+                    f"Dry control cell — monthly climatology (closure months, ET = {PLOT_ET})", save=FIG_DIR / "climatology.png")
 plt.show()
 print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
 '''),
-        md("## 13 — Summary"),
+        md("## 14 — Summary"),
         code('''
 d = bal.closure()
 print("═" * 60); print("DRY CONTROL CELL SUMMARY"); print("═" * 60)
 print(f"Block: {describe(DRY_BLOCK)}   area {block_area_m2_/1e6:,.0f} km²")
 print(f"Closure months: {len(d)} of {len(bal.df)}")
-print("Mean annual fluxes (closure months):")
+print("Mean annual fluxes (closure months, median ET):")
 for c, lab in [("P_mm", "P"), ("ET_mm", "ET"), ("dS_mm", "ΔS"), ("resid_mm", "P − ET − ΔS")]:
     print(f"  {lab:12s} {d[c].mean() * 12:+7.0f} mm/yr")
 print(f"P/ET = {d['P_mm'].mean() / d['ET_mm'].mean():.2f}  (≈ 1 expected for a closed dry cell)")
@@ -522,7 +581,8 @@ from src.grace_blocks import (discover_blocks, describe, neighbour_block, block_
                               DOMAIN_COLOUR, PROXY_COLOUR, SECONDARY_COLOUR, EXCLUDED_COLOUR, REF_COLOUR)
 from src.et_products import compute_et_products, et_wide, summarize
 from src.precip import compute_chirps
-from src.balance import assemble_balance, monthly_climatology, write_outputs
+from src.balance import (assemble_balance, et_product_skill, monthly_climatology, with_et_product,
+                         write_outputs)
 from src import balance_plots as bp
 
 plt.rcParams.update({"font.size": 14})   # base text size; titles, legends and ticks in bp scale with it
@@ -545,6 +605,10 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # ── Earth Engine products: False = use the CSVs cached in DATA_DIR (computed if
 #    missing); True = force a recompute (~20 min) ──
 RUN_EE = False
+
+# ── ET product in the balance plots: the same in every mass-balance notebook.
+#    Chosen on the dry control cell, the only domain whose balance should close ──
+PLOT_ET = "FLDAS_Evap"
 DOMAIN_LABEL = "Aral Sea blocks"
 print(f"Window : {START} → {END}")
 
@@ -590,6 +654,11 @@ half to the lake and open desert.
 df_et = compute_et_products(block_geom, block_area_m2_, START, END,
                             csv_path=DATA_DIR / "et_monthly.csv", run=RUN_EE,
                             gleam_geom=block_union, africa=False)
+# SSEBop's last image (May 2022) averages 110 mm here against ~14 mm in other Mays: a bad image,
+# so it is masked.  The cached CSV keeps the raw value.
+bad = (df_et["dataset"] == "USGS_SSEBop") & (df_et["date"] == "2022-05-01")
+df_et.loc[bad, ["et_mm_mean", "et_km3_total"]] = np.nan
+print(f"Masked {bad.sum()} SSEBop month (2022-05)")
 display(summarize(df_et))
 et_mm_wide = et_wide(df_et, "et_mm_mean")
 bp.plot_et_products(et_mm_wide, f"Monthly ET over {DOMAIN_LABEL} (area-mean over valid pixels)",
@@ -699,9 +768,8 @@ print(f"For comparison, with all {len(RING)} ring blocks: ring mean {tws_trend(r
             "without WaPOR this domain has\nat most 7 products: 6–7 through 2024, 3 in 2025 and 2 in 2026, so no month after\n"
             "December 2024 closes, even though GRACE runs to July 2025."),
         balance_cell(False, "", "P − ET − ΔS  (≈ −Q_in; negative ⇒ storage falls slower than P − ET explains, i.e. water flows in)"),
-        md("## 9 — Mass-balance plots"), plots_cell(False),
         md('''
-## 10 — Per-ET-product diagnostics
+## 9 — Per-ET-product diagnostics
 
 The products disagree by more than a factor of two over this domain, so the
 median ET hides most of the uncertainty in the residual.  The table gives each
@@ -731,11 +799,13 @@ display(per_product.round(2))
 n_neg = int((per_product["resid_km3_yr"] < 0).sum())
 print(f"{n_neg} of {len(per_product)} products give the expected negative residual (net inflow)")
 '''),
+        rank_md(ARAL_RANK_NOTE), RANK_CELL,
+        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
         md("## 11 — Seasonality"),
         code('''
-clim = monthly_climatology(bal.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
+clim = monthly_climatology(bal_plot.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
 bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
-                    "Aral Sea blocks — monthly climatology (closure months)", save=FIG_DIR / "climatology.png"); plt.show()
+                    f"Aral Sea blocks — monthly climatology (closure months, ET = {PLOT_ET})", save=FIG_DIR / "climatology.png"); plt.show()
 print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
 '''),
         md('''

@@ -6,6 +6,9 @@
     bal.df            # one row per month, NaN where a term is missing
     bal.et_km3_wide   # per-product ET (km³) on the same grid
 
+    skill = et_product_skill(bal)                  # rank ET products by closure
+    best = with_et_product(bal, skill.index[0])    # same balance, one ET product
+
 Conventions
 -----------
 * Every input is snapped to **month start**; duplicate months are averaged.
@@ -23,13 +26,15 @@ Conventions
   least ``min_et_products`` contribute (default 4); with fewer, ET and the
   residual are NaN and the month is not a closure month.  Product coverage
   thins late in the record (7–8 products to 2024, 4 in 2025, 3 in 2026).
+  ``with_et_product`` swaps the median for a single product, e.g. the one
+  ``et_product_skill`` ranks first.
 * Residual: ``resid = Qin + P − ET − dS`` (Qin = 0 when no gauge is given).
   For the delta this is the unmeasured net outflow + storage-model error;
   for a closed dry cell it should be ~0.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -67,6 +72,7 @@ class Balance:
     extra_cols: list[str] = field(default_factory=list)
     tws_fill_months: int = 0
     min_et_products: int = 1
+    et_source: str = "median of products"     # what ET_mm / ET_km3 hold, for plot labels
 
     @property
     def flux_cols(self) -> list[str]:
@@ -172,12 +178,7 @@ def assemble_balance(
     df["dS_uses_filled_tws"] = uses & df["dS_cm"].notna()
     df["dS_mm"] = df["dS_cm"] * 10.0
 
-    qin_km3 = df["Qin_km3"] if has_qin else 0.0
-    qin_mm = df["Qin_mm"] if has_qin else 0.0
-    df["resid_km3"] = qin_km3 + df["P_km3"] - df["ET_km3"] - df["dS_km3"]
-    df["resid_mm"] = qin_mm + df["P_mm"] - df["ET_mm"] - df["dS_mm"]
-    need = ["P_km3", "ET_km3", "dS_km3"] + (["Qin_km3"] if has_qin else [])
-    df["has_closure"] = df[need].notna().all(axis=1)
+    _set_residual(df, has_qin)
 
     return Balance(df=df, et_km3_wide=et_km3.reindex(grid), et_mm_wide=et_mm.reindex(grid),
                    area_m2=area_m2, ds_scheme=ds_scheme, has_qin=has_qin, extra_cols=extra_cols,
@@ -231,3 +232,66 @@ def write_outputs(bal: Balance, fig_dir, geom_tag: str, blocks, qin: pd.DataFram
             fh.write(f"  {b['block_id']} ({b['quadrant']}): lon {b['lon0']:.2f}–{b['lon1']:.2f}, "
                      f"lat {b['lat0']:.2f}–{b['lat1']:.2f}\n")
     print(f"Outputs written to {fig_dir.resolve()}")
+
+
+def _set_residual(df: pd.DataFrame, has_qin: bool) -> None:
+    """(Re)compute the residual and closure flag in place from the balance terms."""
+    qin_km3 = df["Qin_km3"] if has_qin else 0.0
+    qin_mm = df["Qin_mm"] if has_qin else 0.0
+    df["resid_km3"] = qin_km3 + df["P_km3"] - df["ET_km3"] - df["dS_km3"]
+    df["resid_mm"] = qin_mm + df["P_mm"] - df["ET_mm"] - df["dS_mm"]
+    need = ["P_km3", "ET_km3", "dS_km3"] + (["Qin_km3"] if has_qin else [])
+    df["has_closure"] = df[need].notna().all(axis=1)
+
+
+def et_product_skill(bal: Balance, min_coverage: float = 0.75) -> pd.DataFrame:
+    """Rank the ET products by how well each one closes the balance on its own.
+
+    For each product the monthly residual ``Qin + P − ET − ΔS`` (km³) is taken
+    over the months where the other terms exist (``n`` months with this
+    product, ``coverage`` = fraction of those months).  Products are compared
+    on the **common** months that every product with ``coverage ≥
+    min_coverage`` reports, so a short record (e.g. WaPOR from 2018) cannot win
+    by covering only easy months.  Ranking is by ``rmse_common_km3`` (which
+    includes the bias); products below the coverage threshold are listed last
+    with ``eligible = False``.
+
+    Returns a frame indexed by product, best first.
+    """
+    base = bal.df[bal.flux_cols + ["dS_km3"]].dropna()
+    et = bal.et_km3_wide.reindex(base.index)
+    resid = pd.DataFrame({m: base[bal.flux_cols].sum(axis=1) - et[m] - base["dS_km3"] for m in et})
+    coverage = et.notna().mean()
+    eligible = coverage[coverage >= min_coverage].index
+    common = et[eligible].dropna().index
+
+    rows = {}
+    for m in et.columns:
+        r, rc = resid[m].dropna(), resid.loc[common, m].dropna()
+        rows[m] = {
+            "n": len(r), "coverage": coverage[m],
+            "bias_km3": r.mean(), "rmse_km3": np.sqrt((r ** 2).mean()),
+            "n_common": len(rc),
+            "bias_common_km3": rc.mean() if len(rc) else np.nan,
+            "rmse_common_km3": np.sqrt((rc ** 2).mean()) if len(rc) else np.nan,
+            "eligible": m in eligible,
+        }
+    out = pd.DataFrame.from_dict(rows, orient="index")
+    out.index.name = "ET_model"
+    return out.sort_values(["eligible", "rmse_common_km3"], ascending=[False, True])
+
+
+def with_et_product(bal: Balance, product: str) -> Balance:
+    """Copy of ``bal`` whose ET is one product instead of the ensemble median.
+
+    The residual and closure months are recomputed; ``min_et_products`` no
+    longer applies, so a month is a closure month wherever this product,
+    P, ΔS (and Qin) all exist.
+    """
+    if product not in bal.et_km3_wide.columns:
+        raise KeyError(f"{product!r} is not one of {list(bal.et_km3_wide.columns)}")
+    df = bal.df.copy()
+    df["ET_km3"] = bal.et_km3_wide[product]
+    df["ET_mm"] = bal.et_mm_wide[product]
+    _set_residual(df, bal.has_qin)
+    return replace(bal, df=df, et_source=product)
