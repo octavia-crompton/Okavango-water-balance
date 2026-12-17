@@ -15,11 +15,13 @@ Qin + P − ET − ΔS = residual          (residual = Qout + G + errors)
 
 ## Notebooks
 
-All six share the same structure and differ only in the domain. Each writes its
+All six share the same structure and differ only in the domain, except that the
+Mingomba notebook has no lateral-flux analysis and adds a river-crossing section. Each writes its
 figures and maps to `figures/mass_balance/<GEOM_TAG>/` and its CSVs (including the
 cached Earth Engine products) and `geometry_info.txt` to
 `figures/mass_balance/<GEOM_TAG>/data/` (all git-ignored). The study-area map is
-`study_area_map.html` in every domain; map colours mean the same everywhere
+`study_area_map.html` in every domain (the dry control notebook also saves
+`lateral_flow_test_map.html`, with the neighbours used in its §10); map colours mean the same everywhere
 (green = budget domain, orange = lateral-flux proxy neighbours, purple = further
 reference block, red = excluded block, brown outline = delta polygon / Aral bbox).
 
@@ -30,7 +32,7 @@ reference block, red = excluded block, brown outline = delta polygon / Aral bbox
 | `mass_balance_grace_1block_ne.ipynb` | NE block only, 61 % | `grace_1block_ne` | Delta core |
 | `mass_balance_grace_dry_control.ipynb` | block south of the SE block (Kalahari) | `grace_dry_control` | Null test: no inflow, `P − ET ≈ ΔS` |
 | `mass_balance_grace_aral_sea.ipynb` | blocks covering the Aral Sea | `grace_aral_sea` | Method sanity check on a large known storage trend |
-| `mass_balance_grace_mingomba.ipynb` | block holding the Mingomba Project (Zambian Copperbelt) | `grace_mingomba` | Wet, ungauged region: residual = net outflow, compared with upper Kafue runoff |
+| `mass_balance_grace_mingomba.ipynb` | block holding the Mingomba Project (Zambian Copperbelt) | `grace_mingomba` | Wet, ungauged region: residual = net outflow, compared with the modelled flow of every river crossing the domain edge (§4) |
 
 Mascon block ids (`B018` etc.) are assigned in discovery order and are not stable
 across code versions; identify blocks by their lon/lat extent, printed in each
@@ -91,7 +93,9 @@ notebook and saved to `geometry_info.txt`.
 * **Lateral-flux terms** (`α × TWS head difference` between adjacent blocks)
   are fitted by bounded least squares on *monthly* residuals with an
   intercept; the reported improvement is relative to that bias-only null, and
-  α should keep one sign across ET products to mean anything. That test only
+  α should keep one sign across ET products to mean anything. In the dry control
+  notebook α must also be positive (flow from higher to lower storage), checked
+  through the `expected_sign` argument of `summarize_fits`. The one-sign test only
   applies to unbounded coefficients: for a sign-bounded one (e.g. `β ≤ 0`)
   `summarize_fits` instead reports how many products leave it at its bound,
   since a coefficient at the bound means the data wanted the forbidden sign. (Regressing
@@ -120,5 +124,7 @@ notebook and saved to `geometry_info.txt`.
 `mass_balance.csv` (monthly table: P, ET, TWS, ΔS, Qin, residual, flags),
 `et_monthly.csv` / `et_monthly_delta_poly.csv` (per-product ET), `chirps_monthly.csv`,
 `grace_monthly.csv`, `mohembo_monthly.csv`, `et_products_km3.csv`,
-`lateral_flux_1p.csv` / `lateral_flux_2p.csv`, `geometry_info.txt`, and the PNG
-figures.
+`lateral_flux_1p.csv` / `lateral_flux_2p.csv` (not for Mingomba), `geometry_info.txt`, and the PNG
+figures. Mingomba only: `ffr_edge_reaches.geojson` / `ffr_domain_rivers.geojson`
+(Free-Flowing Rivers reaches as fetched), `river_crossings.csv` (every crossing,
+marked in or out) and `river_net_outflow.csv` (totals per river).

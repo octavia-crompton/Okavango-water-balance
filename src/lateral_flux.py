@@ -145,7 +145,8 @@ def per_model_fits(bal: Balance, x_cols: list[str], bounds=None, fit_intercept: 
     return res, plot_data
 
 
-def summarize_fits(results: pd.DataFrame, label: str) -> None:
+def summarize_fits(results: pd.DataFrame, label: str,
+                   expected_sign: dict[str, int] | None = None) -> None:
     """Print the fit table and judge whether a lateral-flux signal is present.
 
     A real signal should keep one sign across ET products.  For a coefficient
@@ -153,6 +154,11 @@ def summarize_fits(results: pd.DataFrame, label: str) -> None:
     forbids the other sign; such coefficients are instead judged by how many
     products leave them *off* the bound (a coefficient at its bound means the
     data wanted the forbidden sign, or nothing).
+
+    ``expected_sign`` maps a head-difference column to the sign (+1 or −1) its
+    coefficient must have for water to move from the higher-storage block to the
+    lower one.  Agreement between products on the *opposite* sign is then reported
+    as unphysical, not as a signal.
     """
     if results.empty:
         print(f"{label}: no ET product had enough months.")
@@ -165,7 +171,8 @@ def summarize_fits(results: pd.DataFrame, label: str) -> None:
     print(f"\nMedian RMSE improvement over bias-only null: {med:.1f}%")
 
     n = len(results)
-    flips, mostly_at_bound = [], []
+    expected = {f"alpha_{k}": v for k, v in (expected_sign or {}).items()}
+    flips, mostly_at_bound, wrong_way = [], [], []
     for c in a_cols:
         v = results[c].to_numpy(float)
         lo, hi = bounds.get(c, (-np.inf, np.inf))
@@ -186,11 +193,22 @@ def summarize_fits(results: pd.DataFrame, label: str) -> None:
                   f"{'consistent sign' if agree else 'SIGN FLIPS between ET products'}")
             if not agree:
                 flips.append(c)
+            if c in expected:
+                n_ok = int(np.sum(np.sign(v) == expected[c]))
+                print(f"    expected sign {'+' if expected[c] > 0 else '−'} (flow from higher to lower "
+                      f"storage): {n_ok}/{n} products")
+                if agree and n_ok == 0:
+                    wrong_way.append(c)
 
+    if wrong_way:
+        print(f"  → {', '.join(wrong_way)} has the wrong sign for every product (flow from lower to "
+              "higher storage): not a lateral flux.")
     if med < 5:
         print("  → the head-difference term explains almost nothing beyond a constant bias.")
     elif flips:
         print("  → coefficients change sign between ET products: no consistent lateral-flux signal.")
+    elif wrong_way:
+        pass                                # already reported above
     elif mostly_at_bound:
         print(f"  → {', '.join(mostly_at_bound)} sits at its bound for most products: "
               "the data do not support that term.")

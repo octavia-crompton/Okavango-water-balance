@@ -287,11 +287,13 @@ lateral flux should give α of the **same sign for every ET product**.
 ''')
 
 
-def tuning_cells(x1, x2, lab1, lab2, beta_le_0=True):
+def tuning_cells(x1, x2, lab1, lab2, beta_le_0=True, x1_sign=None):
+    """``x1_sign`` (+1/−1): sign α must have for flow from higher to lower storage."""
+    expected = f',\n               expected_sign={{"{x1}": {x1_sign:+d}}}' if x1_sign else ""
     bounds = "bounds=([-np.inf, -np.inf], [np.inf, 0])" if beta_le_0 else "bounds=None"
     c1 = code(f'''
 results_1p, plot_1p = per_model_fits(bal, ["{x1}"])
-summarize_fits(results_1p, "1-parameter: α × ({lab1})")
+summarize_fits(results_1p, "1-parameter: α × ({lab1})"{expected})
 bp.plot_tuned_cumulative(results_1p, plot_1p, f"Tuned balance: flux + α·({lab1}) vs ΔS",
                          save=FIG_DIR / "tuned_alpha_cumulative.png"); plt.show()
 bp.plot_alpha_sensitivity(bal, results_1p, "{x1}", title=f"Monthly RMSE vs α ({lab1})",
@@ -299,7 +301,7 @@ bp.plot_alpha_sensitivity(bal, results_1p, "{x1}", title=f"Monthly RMSE vs α ({
 ''')
     c2 = code(f'''
 results_2p, plot_2p = per_model_fits(bal, ["{x1}", "{x2}"], {bounds})
-summarize_fits(results_2p, "2-parameter: α × ({lab1}) + β × ({lab2}){', β ≤ 0' if beta_le_0 else ''}")
+summarize_fits(results_2p, "2-parameter: α × ({lab1}) + β × ({lab2}){', β ≤ 0' if beta_le_0 else ''}"{expected})
 bp.plot_tuned_cumulative(results_2p, plot_2p, f"Tuned balance: flux + α·({lab1}) + β·({lab2}) vs ΔS",
                          save=FIG_DIR / "tuned_2param_cumulative.png"); plt.show()
 bp.plot_rmse_heatmap(bal, results_2p, "{x1}", "{x2}", title=f"Monthly RMSE surface: α ({lab1}) vs β ({lab2})",
@@ -308,12 +310,14 @@ bp.plot_rmse_heatmap(bal, results_2p, "{x1}", "{x2}", title=f"Monthly RMSE surfa
     return [c1, c2]
 
 
-def save_cell(qin: bool):
-    return code(f'''
-write_outputs(bal, DATA_DIR, GEOM_TAG, USE_BLOCKS, qin={"q_mohembo" if qin else "None"})
-results_1p.to_csv(DATA_DIR / "lateral_flux_1p.csv", index=False)
+def save_cell(qin: bool, lateral: bool = True):
+    """``lateral=False`` for a notebook without the lateral-flux fits."""
+    src = f'write_outputs(bal, DATA_DIR, GEOM_TAG, USE_BLOCKS, qin={"q_mohembo" if qin else "None"})\n'
+    if lateral:
+        src += '''results_1p.to_csv(DATA_DIR / "lateral_flux_1p.csv", index=False)
 results_2p.to_csv(DATA_DIR / "lateral_flux_2p.csv", index=False)
-''')
+'''
+    return code(src)
 
 
 def write(name, cells):
@@ -450,6 +454,52 @@ bp.plot_tws_pair(df_sw_se, df_sw_se.columns[0], df_sw_se.columns[1], "SW_SE_diff
 # ---------------------------------------------------------------------------
 # 3 — dry control (merges the former dry_pixel notebook: same block)
 # ---------------------------------------------------------------------------
+DRY_LATERAL_MD = md('''
+## 10 — Test for lateral flow
+
+The dry cell has no river inflow, so subsurface flow across its edges is one
+possible reason for $P - ET - \\Delta S \\neq 0$.  That flow is not measured.  By
+Darcy's law it scales with the head difference across an edge, so this section
+tests whether TWS differences with two neighbouring blocks explain the residual:
+
+* **North: SE delta block** ($S_N$), the nearby water source.  Does water move
+  south into the dry cell?
+* **South: the next block** ($S_S$).  Does water leave the dry cell southward?
+
+These neighbours are not part of the budget in sections 2–9.  The test is weak:
+
+* It assumes north–south flow and ignores the east and west edges.
+* TWS anomaly is not head.  It includes soil moisture and surface water, and is
+  relative to each block's own mean, so only *changes* in flow can be detected.
+* Neighbouring mascons share climate and GRACE leakage, so they can correlate
+  without any flow between them.
+''')
+
+DRY_LATERAL_MAP_CELL = code('''
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [SE_BLOCK, SOUTH_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: dry control cell",
+                      PROXY_COLOUR: "Neighbours used to test for lateral flow"},
+              ref_gdf=gdf, ref_name="Delta polygon")
+m.save(str(FIG_DIR / "lateral_flow_test_map.html"))
+display(m)
+''')
+
+DRY_FIT_MD = md('''
+### Fit
+
+$$P - ET + \\alpha\\,(S_N - S_{DC}) + \\beta\\,(S_{DC} - S_S) + c \\approx \\Delta S$$
+
+The fit is on **monthly** values, one ET product at a time.  The intercept $c$
+absorbs a constant ET bias, and the improvement is relative to that bias-only null.
+
+Water moving from higher to lower storage requires **α > 0** (inflow from the
+north) and **β < 0** (outflow to the south).  A real lateral flux should therefore
+give α > 0 for **every** ET product and clearly lower the RMSE; a consistent but
+negative α is not evidence of flow.  β is constrained to ≤ 0, so its sign is not
+evidence either.
+''')
+
+
 def build_dry_control():
     cells = [
         md('''
@@ -479,10 +529,8 @@ DOMAIN_LABEL = "Dry control cell"
 print("SE (delta)  :", describe(SE_BLOCK))
 print("Dry control :", describe(DRY_BLOCK), f" intersects delta: {DRY_BLOCK['intersects_ref']}")
 print("South       :", describe(SOUTH_BLOCK) if SOUTH_BLOCK else None)
-m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [SE_BLOCK, SOUTH_BLOCK]},
-              legend={DOMAIN_COLOUR: "Domain: dry control cell",
-                      PROXY_COLOUR: "Flux proxies: SE delta block (north), block to the south"},
-              ref_gdf=gdf, center=(centroid.y - 2, centroid.x), ref_name="Delta polygon")
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS}, legend={DOMAIN_COLOUR: "Domain: dry control cell"},
+              center=(DRY_BLOCK["clat"], DRY_BLOCK["clon"]), zoom_start=6, fit=False)
 m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
@@ -490,7 +538,7 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
         md("## 4 — Monthly ET over the dry control block"), ET_CELL, ET_DIAG_MD, ET_DIAG_CELL,
         md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
         with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
-        md("### Adjacent-block TWS differences (subsurface-flow proxies)"),
+        md("### TWS differences with the neighbouring blocks\n\nUsed only in the lateral-flow test (section 10)."),
         code('''
 df_n_dc = tws_difference(GRACE_NC, SE_BLOCK, DRY_BLOCK, "N_DC_diff_cm")
 df_dc_s = tws_difference(GRACE_NC, DRY_BLOCK, SOUTH_BLOCK, "DC_S_diff_cm")
@@ -504,8 +552,8 @@ bp.plot_tws_pair(df_dc_s, df_dc_s.columns[0], df_dc_s.columns[1], "DC_S_diff_cm"
                      "P − ET − ΔS  (should be ≈ 0 for a closed cell)"),
         md("## 8 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(DRY_RANK_NOTE), RANK_CELL,
         plots_md("## 9 — Mass-balance plots"), PLOTS_CELL,
-        with_heading(TUNING_MD, "## 10 — Tunable lateral-flux terms"),
-        *tuning_cells("N_DC_diff_cm", "DC_S_diff_cm", "S_N − S_DC", "S_DC − S_S"),
+        DRY_LATERAL_MD, DRY_LATERAL_MAP_CELL, DRY_FIT_MD,
+        *tuning_cells("N_DC_diff_cm", "DC_S_diff_cm", "S_N − S_DC", "S_DC − S_S", x1_sign=+1),
         md("## 11 — Save outputs"), save_cell(False),
         md("## 12 — Compare with the delta blocks (TWS)"),
         code('''
@@ -871,6 +919,160 @@ close.  FLDAS has no river flooding, so it may underestimate ET from Lake Bangwe
 and its swamps, which lie in this mascon.'''
 
 
+MINGOMBA_RIVER_CELLS = [
+    md('''
+## 4 — Rivers crossing the domain edge
+
+**Source.**  Free-Flowing Rivers v1 ([Grill et al. 2019](https://doi.org/10.1038/s41586-019-1111-9)),
+read from Earth Engine (`WWF/HydroSHEDS/v1/FreeFlowingRivers`).  River lines come from
+HydroSHEDS (~500 m).  Fields used:
+
+| Field | Meaning |
+|---|---|
+| `NOID`, `NDOID` | id of the reach, and of the next reach downstream |
+| `UPLAND_SKM` | upstream catchment area (km²) |
+| `DIS_AV_CMS` | mean naturalised discharge 1971–2000 (m³/s), **modelled** by WaterGAP v2.2, not gauged |
+| `BB_NAME` | name of the main river the reach belongs to (often blank) |
+
+**Method.**
+1. Fetch every reach near the mascon edge, with no size cutoff.
+2. Check that the lines are drawn downstream, so that the last vertex is the outlet.
+3. A reach is **out** if it starts inside and ends outside, **in** if the reverse.
+   Reaches with both ends on the same side carry no net flow across and are dropped.
+4. Net outflow = Σ out − Σ in.  A river that weaves over the edge is counted at every
+   crossing, so the repeats cancel.
+5. Check the geometry: area draining out − area draining in must equal the mascon area.
+'''),
+    code('''
+# Step 1 — fetch the reaches (cached as GeoJSON; RUN_EE = True refetches)
+EDGE_TOL_M = 1000          # search distance around the edge; the in/out test below uses the exact edge
+assert len(USE_BLOCKS) == 1
+domain_box = box(*HOME_BLOCK["geometry"].bounds)
+assert domain_box.symmetric_difference(HOME_BLOCK["geometry"]).area < 1e-9      # the mascon is a lon/lat box
+
+
+def fetch_reaches(path, region, extra_filter=None):
+    if RUN_EE or not path.exists():
+        fc = ee.FeatureCollection("WWF/HydroSHEDS/v1/FreeFlowingRivers").filterBounds(region)
+        if extra_filter is not None:
+            fc = fc.filter(extra_filter)
+        fc = fc.select(["NOID", "NDOID", "UPLAND_SKM", "DIS_AV_CMS", "RIV_ORD", "BB_NAME"])
+        gpd.GeoDataFrame.from_features(fc.getInfo()["features"], crs=4326).to_file(path, driver="GeoJSON")
+    return gpd.read_file(path)
+
+
+edge_line = ee.Geometry.LineString([list(c) for c in domain_box.exterior.coords], None, False)
+reaches = fetch_reaches(DATA_DIR / "ffr_edge_reaches.geojson", edge_line.buffer(EDGE_TOL_M))
+rivers_in_domain = fetch_reaches(DATA_DIR / "ffr_domain_rivers.geojson",       # for the map only
+                                 ee.Geometry.Rectangle(list(domain_box.bounds), None, False),
+                                 ee.Filter.lte("RIV_ORD", 5))                  # mean flow ≥ 10 m³/s
+assert reaches["NOID"].is_unique and (reaches.geom_type == "LineString").all()
+print(f"Reaches within {EDGE_TOL_M} m of the edge: {len(reaches)}")
+'''),
+    code('''
+# Step 2 — are the lines drawn downstream?  The end of each reach should be the start of reach NDOID.
+reaches["start"] = [Point(g.coords[0]) for g in reaches.geometry]
+reaches["end"] = [Point(g.coords[-1]) for g in reaches.geometry]
+start_of = reaches.set_index("NOID")["start"]
+linked = reaches[reaches["NDOID"].isin(start_of.index)]
+gap_deg = np.array([e.distance(start_of[n]) for e, n in zip(linked["end"], linked["NDOID"])])
+print(f"Reaches whose downstream neighbour is also in the set: {len(linked)};  "
+      f"end meets the neighbour's start: {(gap_deg < 1e-6).sum()}")
+assert len(linked) > 0 and (gap_deg < 1e-6).all(), "lines are not all drawn downstream"
+'''),
+    code('''
+# Step 3 — mark each reach as in or out
+starts_in = np.array([domain_box.contains(p) for p in reaches["start"]])
+ends_in = np.array([domain_box.contains(p) for p in reaches["end"]])
+reaches["direction"] = np.select([starts_in & ~ends_in, ~starts_in & ends_in], ["out", "in"], default="none")
+print(reaches["direction"].value_counts().to_string())
+
+crossings = reaches[reaches["direction"] != "none"].copy()
+where = [g.intersection(domain_box.exterior).centroid for g in crossings.geometry]
+crossings["lon"], crossings["lat"] = [p.x for p in where], [p.y for p in where]
+w, s, e, n = domain_box.bounds
+crossings["edge"] = [min([(abs(x - w), "W"), (abs(x - e), "E"), (abs(y - s), "S"), (abs(y - n), "N")])[1]
+                     for x, y in zip(crossings["lon"], crossings["lat"])]
+
+# River labels.  BB_NAME calls both the Luapula and the Chambeshi "Congo" (they are its
+# headwaters), so those two are named by hand from the edge they cross.
+BY_HAND = {("Congo", "N"): "Luapula", ("Congo", "E"): "Chambeshi", ("Kafue", "W"): "Kafue headwaters"}
+crossings["BB_NAME"] = crossings["BB_NAME"].fillna("").str.strip()
+crossings["river"] = [BY_HAND.get((b, d), b or f"unnamed, {d} edge")
+                      for b, d in zip(crossings["BB_NAME"], crossings["edge"])]
+crossings["sign"] = crossings["direction"].map({"out": 1, "in": -1})
+
+cols = ["river", "direction", "edge", "lon", "lat", "UPLAND_SKM", "DIS_AV_CMS", "BB_NAME", "NOID", "NDOID"]
+crossings = crossings.sort_values("DIS_AV_CMS", ascending=False)
+crossings[cols].to_csv(DATA_DIR / "river_crossings.csv", index=False)
+print(f"\\nAll {len(crossings)} crossings are in river_crossings.csv; those above 2 m³/s:")
+display(crossings.loc[crossings["DIS_AV_CMS"] > 2, cols].round(2))
+'''),
+    code('''
+# Step 4 — net outflow, in m³/s, km³/yr and mm/yr over the mascon
+SEC_PER_YEAR = 365.25 * 86400
+to_km3 = lambda q_m3s: q_m3s * SEC_PER_YEAR / 1e9
+to_mm = lambda q_m3s: q_m3s * SEC_PER_YEAR / block_area_m2_ * 1000
+
+flow = crossings.assign(out_m3s=crossings["DIS_AV_CMS"].where(crossings["sign"] > 0, 0),
+                        in_m3s=crossings["DIS_AV_CMS"].where(crossings["sign"] < 0, 0))
+river_budget = flow.groupby("river").agg(edges=("edge", lambda x: "/".join(sorted(set(x)))),
+                                         crossings=("NOID", "size"), out_m3s=("out_m3s", "sum"),
+                                         in_m3s=("in_m3s", "sum"))
+river_budget.loc["TOTAL"] = ["", len(crossings), flow["out_m3s"].sum(), flow["in_m3s"].sum()]
+river_budget["net_out_m3s"] = (river_budget["out_m3s"] - river_budget["in_m3s"]).astype(float)
+river_budget["net_out_km3_yr"] = to_km3(river_budget["net_out_m3s"])
+river_budget["net_out_mm_yr"] = to_mm(river_budget["net_out_m3s"])
+river_budget = river_budget.sort_values("net_out_m3s", key=abs, ascending=False)
+river_budget = pd.concat([river_budget.drop("TOTAL"), river_budget.loc[["TOTAL"]]])
+river_budget.to_csv(DATA_DIR / "river_net_outflow.csv")
+net_outflow_mm = river_budget.loc["TOTAL", "net_out_mm_yr"]
+display(river_budget.round(1))
+
+# Step 5 — checks
+net_area = (crossings["sign"] * crossings["UPLAND_SKM"]).sum()
+area_err = net_area / (block_area_m2_ / 1e6) - 1
+print(f"Catchment area out − in: {net_area:,.0f} km²;  mascon: {block_area_m2_ / 1e6:,.0f} km²  ({area_err:+.1%})")
+assert abs(area_err) < 0.02, "a river crossing is missing or has the wrong direction"
+
+# Long-term mean runoff over complete water years of GRDC daily discharge, 1952–2004: (km², mm/yr)
+GAUGE_RUNOFF = {"Kafue at Mpatamato": (12001, 241), "Kafue at Ndubeni": (18509, 226),
+                "Kafue at Machiya Ferry": (23065, 199)}
+km2, mm = GAUGE_RUNOFF["Kafue at Machiya Ferry"]        # just outside the south edge
+print(f"Kafue leaving the domain: {river_budget.loc['Kafue', 'net_out_m3s']:.0f} m³/s modelled;  "
+      f"{km2 * 1e6 * mm / 1000 / SEC_PER_YEAR:.0f} m³/s gauged at Machiya Ferry ({km2:,} km²)")
+print(f"\\nModelled net river outflow: {river_budget.loc['TOTAL', 'net_out_km3_yr']:.1f} km³/yr = {net_outflow_mm:.0f} mm/yr")
+'''),
+    code('''
+# Map: rivers with mean flow ≥ 10 m³/s, and the crossings above 2 m³/s (red = out, blue = in)
+m = folium.Map(tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+               attr="Esri")
+folium.GeoJson(domain_box.__geo_interface__, style_function=lambda f: {"color": DOMAIN_COLOUR, "weight": 3,
+                                                                     "fillOpacity": 0.05}).add_to(m)
+folium.GeoJson(rivers_in_domain[["NOID", "DIS_AV_CMS", "UPLAND_SKM", "geometry"]].to_json(),
+               style_function=lambda f: {"color": "#4292c6", "weight": 1 + f["properties"]["DIS_AV_CMS"] ** 0.5 / 8},
+               tooltip=folium.GeoJsonTooltip(["NOID", "DIS_AV_CMS", "UPLAND_SKM"])).add_to(m)
+for _, r in crossings[crossings["DIS_AV_CMS"] > 2].iterrows():
+    folium.CircleMarker([r["lat"], r["lon"]], radius=3 + r["DIS_AV_CMS"] ** 0.5 / 2.5, weight=1.5,
+                        color="#cb181d" if r["direction"] == "out" else "#08519c", fill=True, fill_opacity=0.6,
+                        tooltip=f"{r['river']}: {r['direction']}, {r['DIS_AV_CMS']:.0f} m³/s, "
+                                f"{r['UPLAND_SKM']:,.0f} km²").add_to(m)
+folium.CircleMarker([site.y, site.x], radius=5, color="black", fill=True, fill_opacity=1,
+                    tooltip="Mingomba Project").add_to(m)
+m.fit_bounds([[s, w], [n, e]])
+m.save(str(FIG_DIR / "river_crossings_map.html"))
+display(m)
+'''),
+    md('''
+**How far to trust this.**  The geometry is checked above; the flows are not.  The
+modelled Kafue agrees with its gauge, but the Luapula dominates the total and no
+Luapula or Chambeshi gauge record is available here.  The Luapula drains Lake
+Bangweulu and its swamps, where evaporation is large; if the global model
+underestimates it, the modelled Luapula flow, and so the net outflow, is too high.
+'''),
+]
+
+
 def build_mingomba():
     setup = setup_cell("grace_mingomba")
     src = setup.source
@@ -879,7 +1081,13 @@ def build_mingomba():
          'KAFUE_GPKG = Path.home() / "Projects/Mingomba/data/derived/hydrobasins_kafue.gpkg"   # optional outline\n'),
         ("assert DELTA_SHP.exists() and GRACE_NC.exists()", "assert GRACE_NC.exists()"),
         ("from src.discharge import load_mohembo_monthly\n", ""),
-        ("import matplotlib.pyplot as plt\n", "import matplotlib.pyplot as plt\nfrom shapely.geometry import Point\n"),
+        ("from src.lateral_flux import per_model_fits, summarize_fits\n", ""),
+        ("import matplotlib.pyplot as plt\n",
+         "import matplotlib.pyplot as plt\nimport ee\nimport folium\nfrom shapely.geometry import Point, box\n"),
+        ("describe, neighbour_block, block_area_m2", "describe, block_area_m2"),
+        ("block_tws, domain_tws, tws_difference,", "domain_tws,"),
+        ("                              DOMAIN_COLOUR, PROXY_COLOUR, SECONDARY_COLOUR, EXCLUDED_COLOUR, REF_COLOUR)",
+         "                              DOMAIN_COLOUR)"),
     ):
         assert old in src, old
         src = src.replace(old, new, 1)
@@ -897,7 +1105,8 @@ $$P - ET - \\Delta S = Q_{out} - Q_{in} + G \\;(\\text{residual})$$
 No gauge measures the river flow across the mascon's edges during the GRACE
 period, so `qin=None` and the residual is the **net** outflow by rivers and
 groundwater.  This is a wet region that exports water, so the residual should be
-**positive** and of the order of the local runoff (§13).
+**positive**.  §4 finds every river that crosses the edge and adds up its modelled
+long-term flow; §13 compares that net outflow with the residual.
 
 Pipeline: `src/` modules, as in the other mass-balance notebooks.  The GRACE
 storage maps of the wider region are in `grace_mascons_mingomba.ipynb`.
@@ -915,16 +1124,11 @@ print("Kafue outline:", "found" if kafue is not None else "not found (map drawn 
         code('''
 blocks = discover_blocks(GRACE_NC, ref_geom=site.buffer(0.05), pad_deg=8.0)
 HOME_BLOCK = next(b for b in blocks if b["geometry"].contains(site))
-WEST_BLOCK = neighbour_block(HOME_BLOCK, blocks, "W")      # Kafue headwaters
-SOUTH_BLOCK = neighbour_block(HOME_BLOCK, blocks, "S")
 USE_BLOCKS = [HOME_BLOCK]
 DOMAIN_LABEL = "Mingomba mascon"
 print("Domain :", describe(HOME_BLOCK))
-print("West   :", describe(WEST_BLOCK))
-print("South  :", describe(SOUTH_BLOCK))
-import folium
-m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [WEST_BLOCK, SOUTH_BLOCK]},
-              legend={DOMAIN_COLOUR: "Domain: Mingomba's mascon", PROXY_COLOUR: "Lateral-flux proxies: W and S blocks"},
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS},
+              legend={DOMAIN_COLOUR: "Domain: Mingomba's mascon"},
               ref_gdf=kafue, center=(site.y, site.x), ref_name="Kafue basin")
 folium.CircleMarker([site.y, site.x], radius=6, color="black", fill=True, fill_opacity=1,
                     tooltip="Mingomba Project").add_to(m)
@@ -932,26 +1136,16 @@ m.save(str(FIG_DIR / "study_area_map.html"))
 display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
-        md("## 4 — Monthly ET over the Mingomba mascon"), ET_CELL,
-        md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
-        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
-        md("### Adjacent-block TWS differences (lateral-flux proxies)"),
-        code('''
-df_w_m = tws_difference(GRACE_NC, WEST_BLOCK, HOME_BLOCK, "W_M_diff_cm")
-df_m_s = tws_difference(GRACE_NC, HOME_BLOCK, SOUTH_BLOCK, "M_S_diff_cm")
-bp.plot_tws_pair(df_w_m, df_w_m.columns[0], df_w_m.columns[1], "W_M_diff_cm", "West", "Mingomba",
-                 "GRACE TWS: west and Mingomba blocks"); plt.show()
-bp.plot_tws_pair(df_m_s, df_m_s.columns[0], df_m_s.columns[1], "M_S_diff_cm", "Mingomba", "South",
-                 "GRACE TWS: Mingomba and south blocks"); plt.show()
-'''),
-        with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 7 — Mass-balance assembly"),
-        balance_cell(False, '"W_M_diff_cm": df_w_m["W_M_diff_cm"], "M_S_diff_cm": df_m_s["M_S_diff_cm"]',
+        *MINGOMBA_RIVER_CELLS,
+        md("## 5 — Monthly ET over the Mingomba mascon"), ET_CELL,
+        md("## 6 — CHIRPS precipitation"), CHIRPS_CELL,
+        with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
+        with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
+        balance_cell(False, '',
                      "P − ET − ΔS  (= net outflow; positive expected)"),
-        md("## 8 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), RANK_CELL,
-        plots_md("## 9 — Mass-balance plots"), PLOTS_CELL,
-        with_heading(TUNING_MD, "## 10 — Tunable lateral-flux terms"),
-        *tuning_cells("W_M_diff_cm", "M_S_diff_cm", "S_W − S_M", "S_M − S_S", beta_le_0=False),
-        md("## 11 — Save outputs"), save_cell(False),
+        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), RANK_CELL,
+        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
+        md("## 11 — Save outputs"), save_cell(False, lateral=False),
         md("## 12 — Seasonality"),
         code('''
 clim = monthly_climatology(bal_plot.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
@@ -962,23 +1156,22 @@ plt.show()
 print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
 '''),
         md('''
-## 13 — Summary: is the residual a plausible runoff?
+## 13 — Summary: does the residual match the net river outflow?
 
-The annual residual of each ET product is compared with long-term runoff depth
-(mean discharge over catchment area) at three nested gauges on the upper Kafue.
-It is an order-of-magnitude check only: the gauge records end before or just
-after GRACE begins, their catchments cover a small part of the mascon, and the
-residual is *net* of river inflow from outside it.
+The annual residual of each ET product is compared with the **modelled net river
+outflow** from §4.  The difference is what the budget leaves unexplained: positive
+means ET is too low (or $P$ too high), negative the reverse, apart from any error
+in the modelled flow and net groundwater flow $G$.
+
+It is an order-of-magnitude check.  The flows are a 1971–2000 mean from a global
+model, the residual covers 2002–2025, and the Luapula, which dominates, has not
+been checked against a gauge.  The gauged upper Kafue runoff is shown for
+reference, but its catchment covers a small part of the mascon.
 
 Annual values average the twelve calendar-month means, so months lost to GRACE
 gaps do not tilt them towards one season.
 '''),
         code('''
-# Long-term mean runoff depth (mm/yr) over complete water years of GRDC daily discharge, 1952–2004
-GAUGE_RUNOFF = {"Kafue at Mpatamato (12,001 km²)": 241, "Kafue at Ndubeni (18,509 km²)": 226,
-                "Kafue at Machiya Ferry (23,065 km²)": 199}
-
-
 def annual(d, col):
     \"\"\"mm/yr from calendar-month means.\"\"\"
     return d.groupby(d.index.month)[col].mean().sum()
@@ -990,22 +1183,25 @@ summary = pd.DataFrame({k: {"months": len(b.closure()),
                                [("P_mm", "P"), ("ET_mm", "ET"), ("dS_mm", "ΔS"), ("resid_mm", "P − ET − ΔS")]}}
                         for k, b in rows.items()}).T
 summary["runoff ratio"] = summary["P − ET − ΔS"] / summary["P"]
+summary["net river outflow"] = net_outflow_mm
+summary["unexplained"] = summary["P − ET − ΔS"] - net_outflow_mm
 summary.index.name = "ET source"
 summary.to_csv(DATA_DIR / "annual_balance_by_product.csv")
-display(summary.round({"months": 0, "P": 0, "ET": 0, "ΔS": 0, "P − ET − ΔS": 0, "runoff ratio": 2}))
-print("Gauged runoff, upper Kafue (mm/yr):")
-for k, v in GAUGE_RUNOFF.items():
-    print(f"  {k:38s} {v}")
+display(summary.round({"months": 0, "P": 0, "ET": 0, "ΔS": 0, "P − ET − ΔS": 0, "runoff ratio": 2,
+                       "net river outflow": 0, "unexplained": 0}))
 
-order = summary["P − ET − ΔS"].sort_values()
+order = summary["P − ET − ΔS"].sort_values(ascending=False)
 fig, ax = plt.subplots(figsize=(10, 4.5))
 ax.barh(order.index, order, color=["#e6550d" if k == PLOT_ET else "0.6" for k in order.index])
-lo, hi = min(GAUGE_RUNOFF.values()), max(GAUGE_RUNOFF.values())
-ax.axvspan(lo, hi, color="#0570b0", alpha=0.25, label=f"Gauged runoff, upper Kafue ({lo}–{hi} mm/yr)")
+gauged = [mm for _, mm in GAUGE_RUNOFF.values()]
+ax.axvspan(min(gauged), max(gauged), color="#0570b0", alpha=0.2,
+           label=f"Gauged runoff, upper Kafue ({min(gauged)}–{max(gauged)} mm/yr)")
+ax.axvline(net_outflow_mm, color="#08306b", lw=2, ls="--",
+           label=f"Modelled net river outflow ({net_outflow_mm:.0f} mm/yr)")
 ax.axvline(0, color="k", lw=0.8)
 ax.set_xlabel("P − ET − ΔS (mm / year)")
 ax.set_title(f"{DOMAIN_LABEL} — annual residual by ET source ({PLOT_ET} in orange)")
-ax.legend(loc="lower right", fontsize="small")
+ax.legend(loc="upper right", fontsize="small")
 ax.grid(True, axis="x", lw=0.2)
 plt.tight_layout()
 fig.savefig(FIG_DIR / "annual_residual_vs_runoff.png", dpi=160, bbox_inches="tight")
