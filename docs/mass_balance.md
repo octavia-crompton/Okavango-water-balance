@@ -15,7 +15,7 @@ Qin + P − ET − ΔS = residual          (residual = Qout + G + errors)
 
 ## Notebooks
 
-All five share the same structure and differ only in the domain. Each writes its
+All six share the same structure and differ only in the domain. Each writes its
 figures and maps to `figures/mass_balance/<GEOM_TAG>/` and its CSVs (including the
 cached Earth Engine products) and `geometry_info.txt` to
 `figures/mass_balance/<GEOM_TAG>/data/` (all git-ignored). The study-area map is
@@ -30,6 +30,7 @@ reference block, red = excluded block, brown outline = delta polygon / Aral bbox
 | `mass_balance_grace_1block_ne.ipynb` | NE block only, 61 % | `grace_1block_ne` | Delta core |
 | `mass_balance_grace_dry_control.ipynb` | block south of the SE block (Kalahari) | `grace_dry_control` | Null test: no inflow, `P − ET ≈ ΔS` |
 | `mass_balance_grace_aral_sea.ipynb` | blocks covering the Aral Sea | `grace_aral_sea` | Method sanity check on a large known storage trend |
+| `mass_balance_grace_mingomba.ipynb` | block holding the Mingomba Project (Zambian Copperbelt) | `grace_mingomba` | Wet, ungauged region: residual = net outflow, compared with upper Kafue runoff |
 
 Mascon block ids (`B018` etc.) are assigned in discovery order and are not stable
 across code versions; identify blocks by their lon/lat extent, printed in each
@@ -75,8 +76,8 @@ notebook and saved to `geometry_info.txt`.
   overlapping images; months with under 75 % of their days covered are masked.
 * **The ET median needs ≥ 4 products** (`min_et_products`). Coverage is 7–8
   products through 2024, 4 in 2025 and 3 in 2026.
-* **The balance plots use one ET product, FLDAS** (`PLOT_ET`), in all five
-  notebooks, including the seasonality plots; the median is kept for the saved
+* **The balance plots use one ET product, FLDAS** (`PLOT_ET`), in every
+  notebook, including the seasonality plots; the median is kept for the saved
   CSVs and the summaries, and tuning runs on every product. FLDAS has the lowest
   monthly residual RMSE on the dry control cell, the only domain whose balance
   should close. Each notebook prints the ranking (`et_product_skill`, on the

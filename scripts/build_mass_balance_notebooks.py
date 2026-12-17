@@ -173,6 +173,7 @@ plt.tight_layout(); plt.show()
 ''')
 
 OKAVANGO_ET_COVERAGE = "product coverage thins\nfrom 7–8 products through 2024 to 4 in 2025 and 3 in 2026."
+MINGOMBA_ET_COVERAGE = "product coverage thins\nfrom 6–8 products through 2024 to 4 in 2025 and 2–3 in 2026."
 
 
 def balance_md(heading="## Mass-balance assembly", et_coverage=OKAVANGO_ET_COVERAGE):
@@ -860,8 +861,162 @@ tws_table.to_csv(DATA_DIR / "tws_domain_vs_neighbours.csv")
     write("mass_balance_grace_aral_sea.ipynb", cells)
 
 
+# ---------------------------------------------------------------------------
+# 5 — Mingomba (Zambian Copperbelt)
+# ---------------------------------------------------------------------------
+MINGOMBA_RANK_NOTE = '''**This is a reference, not a selection.**  The residual here is mostly river runoff,
+so it should be positive rather than zero, and the lowest RMSE does not mark the best
+product.  `PLOT_ET` was chosen on the dry control cell, where the balance should
+close.  FLDAS has no river flooding, so it may underestimate ET from Lake Bangweulu
+and its swamps, which lie in this mascon.'''
+
+
+def build_mingomba():
+    setup = setup_cell("grace_mingomba")
+    src = setup.source
+    for old, new in (
+        ('DELTA_SHP = Path("../data/regions/Delta_UCB_WGS84/Delta_UCB_WGS84.shp")\n',
+         'KAFUE_GPKG = Path.home() / "Projects/Mingomba/data/derived/hydrobasins_kafue.gpkg"   # optional outline\n'),
+        ("assert DELTA_SHP.exists() and GRACE_NC.exists()", "assert GRACE_NC.exists()"),
+        ("from src.discharge import load_mohembo_monthly\n", ""),
+        ("import matplotlib.pyplot as plt\n", "import matplotlib.pyplot as plt\nfrom shapely.geometry import Point\n"),
+    ):
+        assert old in src, old
+        src = src.replace(old, new, 1)
+    cells = [
+        md('''
+# Mass Balance — Mingomba (Zambian Copperbelt)
+
+Monthly water budget over the single JPL mascon that holds the Mingomba Project
+(Chililabombwe District, Zambia).  The mascon is ~3° wide, so this is a regional
+budget, not one for the site or the mine: it spans the upper Kafue headwaters and,
+to the north and east, Lake Bangweulu and part of the Luapula basin.
+
+$$P - ET - \\Delta S = Q_{out} - Q_{in} + G \\;(\\text{residual})$$
+
+No gauge measures the river flow across the mascon's edges during the GRACE
+period, so `qin=None` and the residual is the **net** outflow by rivers and
+groundwater.  This is a wet region that exports water, so the residual should be
+**positive** and of the order of the local runoff (§13).
+
+Pipeline: `src/` modules, as in the other mass-balance notebooks.  The GRACE
+storage maps of the wider region are in `grace_mascons_mingomba.ipynb`.
+'''),
+        md("## 1 — Setup"), code(src),
+        code('''
+site = Point(27 + 50 / 60 + 21 / 3600, -(12 + 16 / 60 + 28 / 3600))      # 27°50'21"E, 12°16'28"S
+kafue = None
+if KAFUE_GPKG.exists():
+    lev4 = gpd.read_file(KAFUE_GPKG, layer="lev04").to_crs(epsg=4326)
+    kafue = lev4[lev4.contains(site)][["geometry"]]      # the level-4 basin that holds the site
+print("Kafue outline:", "found" if kafue is not None else "not found (map drawn without it)")
+'''),
+        md("## 2 — Discover GRACE mascon blocks"),
+        code('''
+blocks = discover_blocks(GRACE_NC, ref_geom=site.buffer(0.05), pad_deg=8.0)
+HOME_BLOCK = next(b for b in blocks if b["geometry"].contains(site))
+WEST_BLOCK = neighbour_block(HOME_BLOCK, blocks, "W")      # Kafue headwaters
+SOUTH_BLOCK = neighbour_block(HOME_BLOCK, blocks, "S")
+USE_BLOCKS = [HOME_BLOCK]
+DOMAIN_LABEL = "Mingomba mascon"
+print("Domain :", describe(HOME_BLOCK))
+print("West   :", describe(WEST_BLOCK))
+print("South  :", describe(SOUTH_BLOCK))
+import folium
+m = block_map(blocks, {DOMAIN_COLOUR: USE_BLOCKS, PROXY_COLOUR: [WEST_BLOCK, SOUTH_BLOCK]},
+              legend={DOMAIN_COLOUR: "Domain: Mingomba's mascon", PROXY_COLOUR: "Lateral-flux proxies: W and S blocks"},
+              ref_gdf=kafue, center=(site.y, site.x), ref_name="Kafue basin")
+folium.CircleMarker([site.y, site.x], radius=6, color="black", fill=True, fill_opacity=1,
+                    tooltip="Mingomba Project").add_to(m)
+m.save(str(FIG_DIR / "study_area_map.html"))
+display(m)          # embedded in the output; an IFrame to the saved file does not render in VS Code
+'''),
+        md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
+        md("## 4 — Monthly ET over the Mingomba mascon"), ET_CELL,
+        md("## 5 — CHIRPS precipitation"), CHIRPS_CELL,
+        with_heading(GRACE_MD, "## 6 — GRACE TWS over the domain"), GRACE_CELL,
+        md("### Adjacent-block TWS differences (lateral-flux proxies)"),
+        code('''
+df_w_m = tws_difference(GRACE_NC, WEST_BLOCK, HOME_BLOCK, "W_M_diff_cm")
+df_m_s = tws_difference(GRACE_NC, HOME_BLOCK, SOUTH_BLOCK, "M_S_diff_cm")
+bp.plot_tws_pair(df_w_m, df_w_m.columns[0], df_w_m.columns[1], "W_M_diff_cm", "West", "Mingomba",
+                 "GRACE TWS: west and Mingomba blocks"); plt.show()
+bp.plot_tws_pair(df_m_s, df_m_s.columns[0], df_m_s.columns[1], "M_S_diff_cm", "Mingomba", "South",
+                 "GRACE TWS: Mingomba and south blocks"); plt.show()
+'''),
+        with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 7 — Mass-balance assembly"),
+        balance_cell(False, '"W_M_diff_cm": df_w_m["W_M_diff_cm"], "M_S_diff_cm": df_m_s["M_S_diff_cm"]',
+                     "P − ET − ΔS  (= net outflow; positive expected)"),
+        md("## 8 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), RANK_CELL,
+        plots_md("## 9 — Mass-balance plots"), PLOTS_CELL,
+        with_heading(TUNING_MD, "## 10 — Tunable lateral-flux terms"),
+        *tuning_cells("W_M_diff_cm", "M_S_diff_cm", "S_W − S_M", "S_M − S_S", beta_le_0=False),
+        md("## 11 — Save outputs"), save_cell(False),
+        md("## 12 — Seasonality"),
+        code('''
+clim = monthly_climatology(bal_plot.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
+bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
+                    f"Mingomba mascon — monthly climatology (closure months, ET = {PLOT_ET})",
+                    save=FIG_DIR / "climatology.png")
+plt.show()
+print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
+'''),
+        md('''
+## 13 — Summary: is the residual a plausible runoff?
+
+The annual residual of each ET product is compared with long-term runoff depth
+(mean discharge over catchment area) at three nested gauges on the upper Kafue.
+It is an order-of-magnitude check only: the gauge records end before or just
+after GRACE begins, their catchments cover a small part of the mascon, and the
+residual is *net* of river inflow from outside it.
+
+Annual values average the twelve calendar-month means, so months lost to GRACE
+gaps do not tilt them towards one season.
+'''),
+        code('''
+# Long-term mean runoff depth (mm/yr) over complete water years of GRDC daily discharge, 1952–2004
+GAUGE_RUNOFF = {"Kafue at Mpatamato (12,001 km²)": 241, "Kafue at Ndubeni (18,509 km²)": 226,
+                "Kafue at Machiya Ferry (23,065 km²)": 199}
+
+
+def annual(d, col):
+    \"\"\"mm/yr from calendar-month means.\"\"\"
+    return d.groupby(d.index.month)[col].mean().sum()
+
+
+rows = {"median": bal} | {m: with_et_product(bal, m) for m in bal.et_km3_wide.columns}
+summary = pd.DataFrame({k: {"months": len(b.closure()),
+                            **{lab: annual(b.closure(), c) for c, lab in
+                               [("P_mm", "P"), ("ET_mm", "ET"), ("dS_mm", "ΔS"), ("resid_mm", "P − ET − ΔS")]}}
+                        for k, b in rows.items()}).T
+summary["runoff ratio"] = summary["P − ET − ΔS"] / summary["P"]
+summary.index.name = "ET source"
+summary.to_csv(DATA_DIR / "annual_balance_by_product.csv")
+display(summary.round({"months": 0, "P": 0, "ET": 0, "ΔS": 0, "P − ET − ΔS": 0, "runoff ratio": 2}))
+print("Gauged runoff, upper Kafue (mm/yr):")
+for k, v in GAUGE_RUNOFF.items():
+    print(f"  {k:38s} {v}")
+
+order = summary["P − ET − ΔS"].sort_values()
+fig, ax = plt.subplots(figsize=(10, 4.5))
+ax.barh(order.index, order, color=["#e6550d" if k == PLOT_ET else "0.6" for k in order.index])
+lo, hi = min(GAUGE_RUNOFF.values()), max(GAUGE_RUNOFF.values())
+ax.axvspan(lo, hi, color="#0570b0", alpha=0.25, label=f"Gauged runoff, upper Kafue ({lo}–{hi} mm/yr)")
+ax.axvline(0, color="k", lw=0.8)
+ax.set_xlabel("P − ET − ΔS (mm / year)")
+ax.set_title(f"{DOMAIN_LABEL} — annual residual by ET source ({PLOT_ET} in orange)")
+ax.legend(loc="lower right", fontsize="small")
+ax.grid(True, axis="x", lw=0.2)
+plt.tight_layout()
+fig.savefig(FIG_DIR / "annual_residual_vs_runoff.png", dpi=160, bbox_inches="tight")
+plt.show()
+'''),
+    ]
+    write("mass_balance_grace_mingomba.ipynb", cells)
+
+
 if __name__ == "__main__":
-    which = sys.argv[1:] or ["ne", "2east", "dry", "aral"]
-    {"ne": build_1block_ne, "2east": build_2east, "dry": build_dry_control, "aral": build_aral}
-    for w in which:
-        {"ne": build_1block_ne, "2east": build_2east, "dry": build_dry_control, "aral": build_aral}[w]()
+    BUILDERS = {"ne": build_1block_ne, "2east": build_2east, "dry": build_dry_control, "aral": build_aral,
+                "mingomba": build_mingomba}
+    for w in sys.argv[1:] or BUILDERS:
+        BUILDERS[w]()

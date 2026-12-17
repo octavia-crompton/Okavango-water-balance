@@ -31,7 +31,7 @@ notebooks/
   GRDC timeseries.ipynb — GRDC station discharge time series
   Mohembo time series.ipynb
                         — Mohembo gauge analysis and comparison with remote sensing
-  mass_balance_grace_{3block,2east,1block_ne,dry_control,aral_sea}.ipynb
+  mass_balance_grace_{3block,2east,1block_ne,dry_control,aral_sea,mingomba}.ipynb
                         — Monthly water budget Qin + P − ET − ΔS over GRACE mascon
                           blocks (see docs/mass_balance.md)
   flood_prediction_okavango.ipynb
