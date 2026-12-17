@@ -1073,6 +1073,13 @@ underestimates it, the modelled Luapula flow, and so the net outflow, is too hig
 ]
 
 
+_cum_call = 'save=FIG_DIR / "cumulative_sums.png")'
+assert _cum_call in PLOTS_CELL.source
+MINGOMBA_PLOTS_CELL = code(PLOTS_CELL.source.replace(
+    _cum_call, 'save=FIG_DIR / "cumulative_sums.png",\n'
+               '                   qnet_out_km3_month=river_budget.loc["TOTAL", "net_out_km3_yr"] / 12)'))
+
+
 def build_mingomba():
     setup = setup_cell("grace_mingomba")
     src = setup.source
@@ -1106,7 +1113,7 @@ No gauge measures the river flow across the mascon's edges during the GRACE
 period, so `qin=None` and the residual is the **net** outflow by rivers and
 groundwater.  This is a wet region that exports water, so the residual should be
 **positive**.  §4 finds every river that crosses the edge and adds up its modelled
-long-term flow; §13 compares that net outflow with the residual.
+long-term flow; §13 includes it in the annual budget.
 
 Pipeline: `src/` modules, as in the other mass-balance notebooks.  The GRACE
 storage maps of the wider region are in `grace_mascons_mingomba.ipynb`.
@@ -1141,10 +1148,23 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
         md("## 6 — CHIRPS precipitation"), CHIRPS_CELL,
         with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
         with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
+        md('''
+**The monthly residual still includes river outflow.**  The only river flow available
+(§4) is one long-term mean, not a monthly record.  Subtracting the same amount every
+month would shift the residual but miss the wet-season peak, and leave a seasonal
+signal that is only missing river seasonality.  So `qin=None` here, and the rivers
+enter where a long-term mean is meaningful: the cumulative plot (§10) and the annual
+budget (§13).
+'''),
         balance_cell(False, '',
                      "P − ET − ΔS  (= net outflow; positive expected)"),
         md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), RANK_CELL,
-        plots_md("## 10 — Mass-balance plots"), PLOTS_CELL,
+        plots_md("## 10 — Mass-balance plots"), MINGOMBA_PLOTS_CELL,
+        md('''
+In the cumulative plot, $Q_{net}$ is the constant long-term net river outflow from §4.
+If the rivers explain the long-term drift, ∑(P − ET − Q_net) should follow ∑ΔS.  Judge
+it by the trend only: within each year the two differ because $Q_{net}$ has no seasons.
+'''),
         md("## 11 — Save outputs"), save_cell(False, lateral=False),
         md("## 12 — Seasonality"),
         code('''
@@ -1156,15 +1176,18 @@ plt.show()
 print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string())
 '''),
         md('''
-## 13 — Summary: does the residual match the net river outflow?
+## 13 — Annual water budget, rivers included
 
-The annual residual of each ET product is compared with the **modelled net river
-outflow** from §4.  The difference is what the budget leaves unexplained: positive
+$$P - ET - Q_{net} - \\Delta S = \\text{closure error}$$
+
+$Q_{net}$ is the **modelled net river outflow** from §4.  A positive closure error
 means ET is too low (or $P$ too high), negative the reverse, apart from any error
-in the modelled flow and net groundwater flow $G$.
+in the modelled flow and net groundwater flow $G$.  The chart shows the same budget
+before $Q_{net}$ is removed: the gap between a bar and the dashed line is the closure
+error.
 
 It is an order-of-magnitude check.  The flows are a 1971–2000 mean from a global
-model, the residual covers 2002–2025, and the Luapula, which dominates, has not
+model, the other terms cover 2002–2025, and the Luapula, which dominates, has not
 been checked against a gauge.  The gauged upper Kafue runoff is shown for
 reference, but its catchment covers a small part of the mascon.
 
@@ -1183,12 +1206,13 @@ summary = pd.DataFrame({k: {"months": len(b.closure()),
                                [("P_mm", "P"), ("ET_mm", "ET"), ("dS_mm", "ΔS"), ("resid_mm", "P − ET − ΔS")]}}
                         for k, b in rows.items()}).T
 summary["runoff ratio"] = summary["P − ET − ΔS"] / summary["P"]
-summary["net river outflow"] = net_outflow_mm
-summary["unexplained"] = summary["P − ET − ΔS"] - net_outflow_mm
+summary["Q_net"] = net_outflow_mm
+summary["closure error"] = summary["P"] - summary["ET"] - summary["Q_net"] - summary["ΔS"]
+summary = summary[["months", "P", "ET", "Q_net", "ΔS", "closure error", "P − ET − ΔS", "runoff ratio"]]
 summary.index.name = "ET source"
 summary.to_csv(DATA_DIR / "annual_balance_by_product.csv")
 display(summary.round({"months": 0, "P": 0, "ET": 0, "ΔS": 0, "P − ET − ΔS": 0, "runoff ratio": 2,
-                       "net river outflow": 0, "unexplained": 0}))
+                       "Q_net": 0, "closure error": 0}))
 
 order = summary["P − ET − ΔS"].sort_values(ascending=False)
 fig, ax = plt.subplots(figsize=(10, 4.5))
