@@ -119,6 +119,7 @@ def assemble_balance(
     ds_scheme: str = "centered",
     fill_tws_gap_months: int = 1,
     min_et_products: int = 4,
+    not_in_median: tuple[str, ...] = (),
 ) -> Balance:
     """Build the monthly balance table.
 
@@ -135,18 +136,21 @@ def assemble_balance(
         consecutive months before differencing (0 disables).
     min_et_products : the ET median is used only in months where at least this
         many products contribute; otherwise ET (and the residual) are NaN.
+    not_in_median : products kept for the per-product diagnostics but left out of
+        the ET median and its product count (e.g. a second version of a product).
     """
     if ds_scheme not in ("centered", "backward"):
         raise ValueError("ds_scheme must be 'centered' or 'backward'")
 
     et_km3 = et_wide(et_df, "et_km3_total")
     et_mm = et_wide(et_df, "et_mm_mean")
+    km3_med, mm_med = (w.drop(columns=list(not_in_median), errors="ignore") for w in (et_km3, et_mm))
     p = _monthly(chirps_df)
     s = _monthly(tws_df)
     parts = {
         "P_mm": p["ppt_mm_mean"], "P_km3": p["ppt_km3_total"],
-        "ET_mm": et_mm.median(axis=1, skipna=True), "ET_km3": et_km3.median(axis=1, skipna=True),
-        "n_et_products": et_km3.notna().sum(axis=1),
+        "ET_mm": mm_med.median(axis=1, skipna=True), "ET_km3": km3_med.median(axis=1, skipna=True),
+        "n_et_products": km3_med.notna().sum(axis=1),
         "TWS_cm": s["TWS_cm"], "TWS_km3": s["TWS_km3"],
     }
     has_qin = qin is not None

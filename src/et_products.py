@@ -81,6 +81,12 @@ DATASETS: list[dict] = [
 ]
 
 
+# SSEBop v6 (VIIRS) is still updated; v5 (MODIS) above ends in May 2022.  It is a
+# separate record, not a continuation of v5, so it is not in DATASETS.
+SSEBOP_V6 = dict(name="SSEBop_v6", id="projects/usgs-ssebop/viirs_et_v6_monthly",
+                 to_mm=ssebop_mm, period="month", is_rate=False, scale=1000, start="2012-02-01")
+
+
 # ---------------------------------------------------------------------------
 # Earth Engine products
 # ---------------------------------------------------------------------------

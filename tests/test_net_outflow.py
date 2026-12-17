@@ -41,3 +41,15 @@ def test_net_outflow_is_subtracted_and_original_untouched():
     assert et_product_skill(b).loc["A", "bias_km3"] == pytest.approx(3 - 19.5 / 12)
     with pytest.raises(ValueError):
         with_net_outflow(b, pd.Series(1.0, index=range(1, 13)))
+
+
+def test_not_in_median_keeps_product_but_not_in_median():
+    from src.balance import assemble_balance
+    t = pd.date_range("2003-01-01", periods=6, freq="MS")
+    et = pd.concat([pd.DataFrame({"dataset": n, "date": t, "et_mm_mean": v, "et_km3_total": v / 10})
+                    for n, v in (("A", 10.0), ("B", 20.0), ("C", 90.0))])
+    p = pd.DataFrame({"date": t, "ppt_mm_mean": 50.0, "ppt_km3_total": 5.0})
+    s = pd.DataFrame({"TWS_cm": 1.0, "TWS_km3": 1.0}, index=t)
+    b = assemble_balance(et, p, s, 1e11, start="2003-01-01", min_et_products=2, not_in_median=("C",))
+    assert (b.df["ET_mm"] == 15).all() and (b.df["n_et_products"] == 2).all()
+    assert "C" in b.et_km3_wide

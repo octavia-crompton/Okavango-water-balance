@@ -82,23 +82,35 @@ def load_mohembo_monthly(area_m2: float, path: str | Path = MOHEMBO_MONTHLY,
     return out.reset_index()
 
 
-def gauge_seasonality(daily: pd.Series, first_month: int = 10) -> tuple[pd.Series, list[int]]:
-    """Share of the annual flow volume in each calendar month (sums to 1).
+def complete_water_years(daily: pd.Series, first_month: int = 10) -> pd.Series:
+    """Daily discharge of the complete water years only, with the year as a second index level.
 
-    ``daily``: daily discharge with a DatetimeIndex.  Only complete water years
-    (starting in ``first_month``, named by the year they end in) are used, so gaps
-    do not tilt the shape.  Returns the shares, indexed 1–12, and the years used.
+    Water years start in ``first_month`` and are named by the year they end in.  A
+    year with any missing day is dropped, so gaps do not bias a mean or a seasonality.
     """
     q = daily.dropna()
     q = q[~q.index.duplicated()]
-    wy = np.asarray(q.index.year + ((q.index.month >= first_month) & (first_month > 1)))
-    n = q.groupby(wy).size()
-    start = lambda y: pd.Timestamp(y, first_month, 1)
     off = 1 if first_month > 1 else 0
-    years = [int(y) for y in n.index if n[y] == (start(y - off + 1) - start(y - off)).days]
+    wy = np.asarray(q.index.year + off * (q.index.month >= first_month))
+    n = q.groupby(wy).size()
+    start = lambda y: pd.Timestamp(y - off, first_month, 1)
+    years = [int(y) for y in n.index if n[y] == (start(y + 1) - start(y)).days]
     if not years:
         raise ValueError("no complete water year in the gauge record")
-    q = q[np.isin(wy, years)]
-    share = q.groupby(q.index.month).sum() / q.sum()
+    keep = np.isin(wy, years)
+    q = q[keep]
+    q.index = pd.MultiIndex.from_arrays([q.index, wy[keep]], names=["date", "water_year"])
+    return q
+
+
+def gauge_seasonality(daily: pd.Series, first_month: int = 10) -> tuple[pd.Series, list[int]]:
+    """Share of the annual flow volume in each calendar month (sums to 1).
+
+    ``daily``: daily discharge with a DatetimeIndex.  Uses complete water years only.
+    Returns the shares, indexed 1–12, and the years used.
+    """
+    q = complete_water_years(daily, first_month)
+    month = q.index.get_level_values("date").month
+    share = q.groupby(month).sum() / q.sum()
     share.index.name = "month"
-    return share.rename("share"), years
+    return share.rename("share"), sorted(int(y) for y in q.index.unique("water_year"))

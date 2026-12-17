@@ -204,12 +204,12 @@ def plot_cumulative(bal: Balance, title: str, save=None, qnet_out_km3_month: flo
     return fig
 
 
-def plot_per_model_cumulative(bal: Balance, title_prefix: str, fig_dir=None):
+def plot_per_model_cumulative(bal: Balance, title_prefix: str, fig_dir=None, ncols: int = 2):
     """One cumulative panel per ET product (saved under fig_dir/single-model/<product>/)."""
     base = bal.df[bal.flux_cols + ["dS_km3"]].dropna()
     lab = f"∑({bal.flux_label})"
     models = [m for m in bal.et_km3_wide.columns if bal.et_km3_wide[m].reindex(base.index).notna().sum() >= 6]
-    fig, axes = _grid(len(models), h=3.2)
+    fig, axes = _grid(len(models), ncols=ncols, h=3.2)
     for ax, m in zip(axes, models):
         et = bal.et_km3_wide[m].reindex(base.index)
         d = base[et.notna()]
@@ -228,12 +228,12 @@ def plot_per_model_cumulative(bal: Balance, title_prefix: str, fig_dir=None):
     return fig
 
 
-def plot_monthly_divergence(bal: Balance, title: str, save=None):
+def plot_monthly_divergence(bal: Balance, title: str, save=None, ncols: int = 2):
     """Box plots of the monthly residual by calendar month, per ET product."""
     df = bal.df
     flux_base = df[bal.flux_cols].sum(axis=1, min_count=len(bal.flux_cols))
     models = list(bal.et_km3_wide.columns)
-    fig, axes = _grid(len(models), sharex=False, sharey=True)
+    fig, axes = _grid(len(models), ncols=ncols, sharex=False, sharey=True)
     for ax, m in zip(axes, models):
         r = (flux_base - bal.et_km3_wide[m] - df["dS_km3"]).dropna()
         if len(r) < 12:

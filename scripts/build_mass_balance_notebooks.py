@@ -973,7 +973,44 @@ plt.show()
 _per_model = PER_MODEL_CELL.source
 assert _per_model.count("(bal, ") == 2 and _per_model.count("monthly residual by") == 1
 MINGOMBA_PER_MODEL_CELL = code(_per_model.replace("(bal, ", "(bal_q, ")
-                               .replace("monthly residual by", "monthly residual (rivers included) by"))
+                               .replace("monthly residual by", "monthly residual (rivers included) by")
+                               .replace("fig_dir=FIG_DIR)", "fig_dir=FIG_DIR, ncols=3)")
+                               .replace('"monthly_divergence_by_model.png")', '"monthly_divergence_by_model.png", ncols=3)'))
+assert MINGOMBA_PER_MODEL_CELL.source.count("ncols=3") == 2
+
+_et = """                            gleam_geom=block_union)
+"""
+assert ET_CELL.source.count(_et) == 1
+MINGOMBA_ET_CELL = code(ET_CELL.source.replace(_et, _et + """df_v6 = compute_et_products(block_geom, block_area_m2_, START, END, csv_path=DATA_DIR / "et_ssebop_v6.csv",
+                            run=RUN_EE, datasets=[SSEBOP_V6])
+df_et = pd.concat([df_et, df_v6], ignore_index=True)
+"""))
+
+MINGOMBA_SSEBOP_MD = md('''
+**Two SSEBop versions.**  `USGS_SSEBop` is v5 (MODIS), which ends in May 2022.
+`SSEBop_v6` is the current version (VIIRS), from February 2012 to the present.  They are
+shown as separate products because v6 is a different record, not a continuation of v5.
+v6 is left out of the ET median, so that SSEBop is not counted twice.
+''')
+
+_bal = balance_cell(False, '', "P − ET − ΔS  (= net outflow; positive expected)").source
+_min = "min_et_products=4)         # ET median needs ≥ 4 products"
+assert _bal.count(_min) == 1
+MINGOMBA_BALANCE_CELL = code(_bal.replace(
+    _min, 'min_et_products=4,         # ET median needs ≥ 4 products\n'
+          '                       not_in_median=("SSEBop_v6",))      # v5 is already in the median'))
+
+MINGOMBA_CUM_MD = md('''
+**Reading the cumulative panels against the annual budget (§13).**  The two can rank
+products differently:
+
+* A cumulative line stays close to ∑ΔS when errors of opposite sign cancel, within a year
+  or between years.  It does not show that individual months are right.
+* The panels sum whatever months are available.  Most months lost to GRACE gaps are in the
+  dry season, so a product whose error differs between seasons looks better or worse than
+  in §13, where every calendar month has the same weight.
+* Products cover different periods, and each panel has its own vertical scale.
+''')
 
 _rank = "et_skill = et_product_skill(bal, min_coverage=0.75)"
 assert _rank in RANK_CELL.source and RANK_CELL.source.endswith("et_skill.round(3)")
@@ -990,6 +1027,52 @@ rmse.to_csv(DATA_DIR / "et_product_rmse_by_river_term.csv")
 print("RMSE of the monthly residual (km³/month), same months throughout:")
 display(rmse.round(2))'''))
 
+
+KAFUE_CHECK_MD = md('''
+### Check: upper Kafue, gauged and modelled
+
+The Kafue is the only river here with gauges to test the modelled flows.  Five GRDC
+gauges on its main stem are paired with the model reach at the same place (catchment
+areas within 5 %).  Both are means over 1971–2000: the gauge uses its complete
+October–September water years in that period, the model is a single long-term mean.
+Machiya Ferry is ~17 km south of the mascon, so it is paired with the reach where the
+Kafue leaves the mascon.
+''')
+
+KAFUE_CHECK_CELL = code('''
+KAFUE_GAUGES = {1591481: ("Reglan Farm", 5163, 1240763), 1591480: ("Wusakili", 9088, 1248769),      # upstream
+                1591471: ("Mpatamato", 12001, 1255401), 1591470: ("Ndubeni", 18509, 1257973),
+                1591406: ("Machiya Ferry", 23065, 1260187)}      # GRDC no: (name, km², model reach NOID)
+grdc = pd.read_parquet(GRDC_DAILY)
+reach_tab = pd.concat([rivers_in_domain, reaches]).drop_duplicates("NOID").set_index("NOID")
+rows = []
+for no, (name, km2, noid) in KAFUE_GAUGES.items():
+    yearly = complete_water_years(grdc[grdc["grdc"] == no].set_index("date")["q"]).groupby("water_year").mean()
+    yearly = yearly.loc[1971:2000]
+    rows.append({"gauge": name, "gauge_km2": km2, "model_km2": reach_tab.loc[noid, "UPLAND_SKM"],
+                 "years": len(yearly), "gauged_m3s": yearly.mean(), "gauged_std": yearly.std(),
+                 "modelled_m3s": reach_tab.loc[noid, "DIS_AV_CMS"]})
+kafue_check = pd.DataFrame(rows).set_index("gauge")
+assert (kafue_check["model_km2"] / kafue_check["gauge_km2"] - 1).abs().max() < 0.05, "a gauge is on the wrong reach"
+kafue_check["model / gauge − 1 (%)"] = 100 * (kafue_check["modelled_m3s"] / kafue_check["gauged_m3s"] - 1)
+kafue_check.to_csv(DATA_DIR / "kafue_gauge_check.csv")
+display(kafue_check.round(1))
+
+x = np.arange(len(kafue_check))
+fig, ax = plt.subplots(figsize=(9, 4.2))
+ax.bar(x - 0.2, kafue_check["gauged_m3s"], 0.38, yerr=kafue_check["gauged_std"], capsize=3, color="#9ecae1",
+       ecolor="0.35", label="Gauged (GRDC); bars show the year-to-year standard deviation")
+ax.bar(x + 0.2, kafue_check["modelled_m3s"], 0.38, color="#08306b", label="Modelled (Free-Flowing Rivers)")
+ax.set_xticks(x)
+ax.set_xticklabels([f"{g}\\n{r.gauge_km2:,.0f} km², {r.years:.0f} yr" for g, r in kafue_check.iterrows()])
+ax.set_ylabel("Mean discharge 1971–2000 (m³/s)")
+ax.set_xlabel("upstream → downstream")
+ax.set_title("Upper Kafue: gauged and modelled discharge")
+ax.legend(fontsize="small", loc="upper left"); ax.grid(True, axis="y", lw=0.2)
+plt.tight_layout()
+fig.savefig(FIG_DIR / "kafue_gauged_vs_modelled.png", dpi=160, bbox_inches="tight")
+plt.show()
+''')
 
 MINGOMBA_RIVER_CELLS = [
     md('''
@@ -1107,12 +1190,6 @@ area_err = net_area / (block_area_m2_ / 1e6) - 1
 print(f"Catchment area out − in: {net_area:,.0f} km²;  mascon: {block_area_m2_ / 1e6:,.0f} km²  ({area_err:+.1%})")
 assert abs(area_err) < 0.02, "a river crossing is missing or has the wrong direction"
 
-# Long-term mean runoff over complete water years of GRDC daily discharge, 1952–2004: (km², mm/yr)
-GAUGE_RUNOFF = {"Kafue at Mpatamato": (12001, 241), "Kafue at Ndubeni": (18509, 226),
-                "Kafue at Machiya Ferry": (23065, 199)}
-km2, mm = GAUGE_RUNOFF["Kafue at Machiya Ferry"]        # just outside the south edge
-print(f"Kafue leaving the domain: {river_budget.loc['Kafue', 'net_out_m3s']:.0f} m³/s modelled;  "
-      f"{km2 * 1e6 * mm / 1000 / SEC_PER_YEAR:.0f} m³/s gauged at Machiya Ferry ({km2:,} km²)")
 print(f"\\nModelled net river outflow: {river_budget.loc['TOTAL', 'net_out_km3_yr']:.1f} km³/yr = {net_outflow_mm:.0f} mm/yr")
 '''),
     code('''
@@ -1135,9 +1212,10 @@ m.fit_bounds([[s, w], [n, e]])
 m.save(str(FIG_DIR / "river_crossings_map.html"))
 display(m)
 '''),
+    KAFUE_CHECK_MD, KAFUE_CHECK_CELL,
     md('''
 **How far to trust this.**  The geometry is checked above; the flows are not.  The
-modelled Kafue agrees with its gauge, but the Luapula dominates the total and no
+modelled Kafue agrees with its gauges, but the Luapula dominates the total and no
 Luapula or Chambeshi gauge record is available here.  The Luapula drains Lake
 Bangweulu and its swamps, where evaporation is large; if the global model
 underestimates it, the modelled Luapula flow, and so the net outflow, is too high.
@@ -1152,6 +1230,57 @@ MINGOMBA_PLOTS_CELL = code(PLOTS_CELL.source.replace(
                '                   qnet_out_km3_month=river_budget.loc["TOTAL", "net_out_km3_yr"] / 12)'))
 
 
+MINGOMBA_TYPE_MD = md('''
+### The same budget, by what drives each ET product
+
+| Group | Products | Main inputs |
+|---|---|---|
+| Thermal satellite | SSEBop v5 and v6, WaPOR v3 | Land surface temperature (MODIS for v5; VIIRS for v6 and WaPOR), plus weather data |
+| Microwave satellite | GLEAM v4.2a | Microwave soil moisture and vegetation optical depth, plus weather and rainfall data |
+| Optical satellite | MOD16, PML v2.2a | MODIS vegetation and surface reflectance, plus reanalysis weather |
+| Land or water-balance model | FLDAS, ERA5-Land, TerraClimate | Weather and rainfall data; no satellite measurement of ET or surface temperature |
+
+**No product is based on remote sensing alone**: all of them need weather data such as
+radiation, humidity or reference ET.  SSEBop comes closest, because surface temperature
+sets the fraction of reference ET.  The weather data are reanalyses or gridded
+observations, not free-running global climate models.  The groups are simplified: each
+product is placed by the input that mainly sets its water stress or ET signal.
+''')
+
+MINGOMBA_TYPE_CELL = code('''
+ET_TYPE = {"USGS_SSEBop": "Thermal satellite", "SSEBop_v6": "Thermal satellite", "WaPORv3_AETI": "Thermal satellite",
+           "GLEAM_v42a": "Microwave satellite",
+           "MOD16A2GF_v61": "Optical satellite", "PML_v2_landET": "Optical satellite",
+           "FLDAS_Evap": "Land or water-balance model", "ERA5Land_totalET": "Land or water-balance model",
+           "TerraClimate_aet": "Land or water-balance model"}
+TYPE_COLOUR = {"Thermal satellite": "#ec4647", "Microwave satellite": "#00b894",
+               "Optical satellite": "#f2a600", "Land or water-balance model": "#257de0"}
+by_type = order.drop("median")          # the median mixes the groups
+assert set(by_type.index) == set(ET_TYPE), "give every ET product a type"
+
+fig, ax = plt.subplots(figsize=(10, 4.8))
+ax.barh(by_type.index, by_type, height=0.7, color=[TYPE_COLOUR[ET_TYPE[k]] for k in by_type.index])
+for i, (k, v) in enumerate(by_type.items()):
+    ax.text(v + 5, i, f"{v:.0f}  {ET_TYPE[k].split()[0].lower() if 'satellite' in ET_TYPE[k] else 'model'}",
+            va="center", fontsize="small", color="0.3", zorder=5,
+            bbox=dict(fc="white", ec="none", pad=1.5))
+ax.axvline(net_outflow_mm, color="#191919", lw=1.8, ls="--")
+handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in TYPE_COLOUR.values()]
+handles.append(plt.Line2D([], [], color="#191919", lw=1.8, ls="--"))
+ax.legend(handles, [*TYPE_COLOUR, f"Modelled net river outflow ({net_outflow_mm:.0f} mm/yr)"],
+          fontsize="small", loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+ax.set_xlim(0, by_type.max() * 1.18)
+ax.set_xlabel("P − ET − ΔS (mm / year); a longer bar means lower ET")
+ax.set_title(f"{DOMAIN_LABEL} — annual residual by type of ET product")
+ax.grid(True, axis="x", lw=0.2); ax.set_axisbelow(True)
+ax.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+fig.savefig(FIG_DIR / "annual_residual_by_et_type.png", dpi=160, bbox_inches="tight")
+plt.show()
+print("SSEBop v6 (from 2012) and WaPOR (from 2018) cover shorter periods than the others.")
+''')
+
+
 def build_mingomba():
     setup = setup_cell("grace_mingomba")
     src = setup.source
@@ -1161,9 +1290,10 @@ def build_mingomba():
         ("assert DELTA_SHP.exists() and GRACE_NC.exists()", "assert GRACE_NC.exists()"),
         ("from src.discharge import load_mohembo_monthly\n", ""),
         ("from src.lateral_flux import per_model_fits, summarize_fits\n", ""),
-        ("from src.balance import (", "from src.discharge import gauge_seasonality\nfrom src.balance import ("),
+        ("from src.balance import (", "from src.discharge import complete_water_years, gauge_seasonality\nfrom src.balance import ("),
         ("with_et_product,\n", "with_et_product,\n                         with_net_outflow,\n"),
-        ("# ── Time window ──", 'GRDC_DAILY = Path.home() / "Projects/Mingomba/data/derived/grdc_daily.parquet"   # daily gauges, §9\n\n'
+        ("import compute_et_products, et_wide, summarize", "import SSEBOP_V6, compute_et_products, et_wide, summarize"),
+        ("# ── Time window ──", 'GRDC_DAILY = Path.home() / "Projects/Mingomba/data/derived/grdc_daily.parquet"   # daily gauges, §4 and §9\n\n'
                                 "# ── Time window ──"),
         ("import matplotlib.pyplot as plt\n",
          "import matplotlib.pyplot as plt\nimport ee\nimport folium\nfrom shapely.geometry import Point, box\n"),
@@ -1220,7 +1350,7 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
 '''),
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         *MINGOMBA_RIVER_CELLS,
-        md("## 5 — Monthly ET over the Mingomba mascon"), ET_CELL,
+        md("## 5 — Monthly ET over the Mingomba mascon"), MINGOMBA_ET_CELL, MINGOMBA_SSEBOP_MD,
         md("## 6 — CHIRPS precipitation"), CHIRPS_CELL,
         with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
         with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
@@ -1230,9 +1360,8 @@ of all the rivers (§4) is one long-term mean, not a monthly record.  §9 adds a
 **estimated** monthly outflow with seasonality borrowed from a Kafue gauge.  The
 cumulative plot (§10) and the annual budget (§13) use the long-term mean.
 '''),
-        balance_cell(False, '',
-                     "P − ET − ΔS  (= net outflow; positive expected)"),
-        MINGOMBA_Q_MD, MINGOMBA_Q_CELL, MINGOMBA_PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), MINGOMBA_RANK_CELL,
+        MINGOMBA_BALANCE_CELL,
+        MINGOMBA_Q_MD, MINGOMBA_Q_CELL, MINGOMBA_PER_MODEL_CELL, MINGOMBA_CUM_MD, rank_md(MINGOMBA_RANK_NOTE), MINGOMBA_RANK_CELL,
         plots_md("## 10 — Mass-balance plots"), MINGOMBA_PLOTS_CELL,
         md('''
 In the cumulative plot, $Q_{net}$ is the constant long-term net river outflow from §4.
@@ -1262,8 +1391,7 @@ error.
 
 It is an order-of-magnitude check.  The flows are a 1971–2000 mean from a global
 model, the other terms cover 2002–2025, and the Luapula, which dominates, has not
-been checked against a gauge.  The gauged upper Kafue runoff is shown for
-reference, but its catchment covers a small part of the mascon.
+been checked against a gauge.
 
 Annual values average the twelve calendar-month means, so months lost to GRACE
 gaps do not tilt them towards one season.
@@ -1291,9 +1419,6 @@ display(summary.round({"months": 0, "P": 0, "ET": 0, "ΔS": 0, "P − ET − ΔS
 order = summary["P − ET − ΔS"].sort_values(ascending=False)
 fig, ax = plt.subplots(figsize=(10, 4.5))
 ax.barh(order.index, order, color=["#e6550d" if k == PLOT_ET else "0.6" for k in order.index])
-gauged = [mm for _, mm in GAUGE_RUNOFF.values()]
-ax.axvspan(min(gauged), max(gauged), color="#0570b0", alpha=0.2,
-           label=f"Gauged runoff, upper Kafue ({min(gauged)}–{max(gauged)} mm/yr)")
 ax.axvline(net_outflow_mm, color="#08306b", lw=2, ls="--",
            label=f"Modelled net river outflow ({net_outflow_mm:.0f} mm/yr)")
 ax.axvline(0, color="k", lw=0.8)
@@ -1305,6 +1430,7 @@ plt.tight_layout()
 fig.savefig(FIG_DIR / "annual_residual_vs_runoff.png", dpi=160, bbox_inches="tight")
 plt.show()
 '''),
+        MINGOMBA_TYPE_MD, MINGOMBA_TYPE_CELL,
     ]
     write("mass_balance_grace_mingomba.ipynb", cells)
 

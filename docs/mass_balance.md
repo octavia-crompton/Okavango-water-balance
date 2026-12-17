@@ -89,6 +89,7 @@ notebook and saved to `geometry_info.txt`.
 * **SSEBop v5 (MODIS) ends in May 2022** on Earth Engine. Its successor (v6,
   VIIRS, 2012 onward) is not spliced on: over the 124 shared months it differs by
   −14 % (dry control) to +27 % (NE block), with a different seasonal cycle.
+  The Mingomba notebook adds v6 as a separate ninth product, outside the ET median.
   SSEBop's May 2022 value over the Aral Sea (110 mm) is masked in that notebook.
 * **Lateral-flux terms** (`α × TWS head difference` between adjacent blocks)
   are fitted by bounded least squares on *monthly* residuals with an
