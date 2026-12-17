@@ -172,7 +172,7 @@ ax.grid(True, lw=0.2)
 plt.tight_layout(); plt.show()
 ''')
 
-OKAVANGO_ET_COVERAGE = "product coverage thins\nfrom 7–8 products through 2024 to 4 in 2025 and 3 in 2026."
+OKAVANGO_ET_COVERAGE = "product coverage thins\nfrom 6–8 products through 2024 to 4 in 2025 and 3 in 2026."
 MINGOMBA_ET_COVERAGE = "product coverage thins\nfrom 6–8 products through 2024 to 4 in 2025 and 2–3 in 2026."
 
 

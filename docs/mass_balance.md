@@ -74,8 +74,8 @@ notebook and saved to `geometry_info.txt`.
   imagery are NaN, not 0. Sub-monthly composites (8-day MODIS/PML, WaPOR
   dekads) are pro-rated into calendar months by the mean daily rate of the
   overlapping images; months with under 75 % of their days covered are masked.
-* **The ET median needs ≥ 4 products** (`min_et_products`). Coverage is 7–8
-  products through 2024, 4 in 2025 and 3 in 2026.
+* **The ET median needs ≥ 4 products** (`min_et_products`). Coverage is 6–8
+  products through 2024, 4 in 2025 and 3 in 2026 (fewer for the Aral Sea).
 * **The balance plots use one ET product, FLDAS** (`PLOT_ET`), in every
   notebook, including the seasonality plots; the median is kept for the saved
   CSVs and the summaries, and tuning runs on every product. FLDAS has the lowest
