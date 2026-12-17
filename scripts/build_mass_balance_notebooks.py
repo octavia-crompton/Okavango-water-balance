@@ -912,11 +912,83 @@ tws_table.to_csv(DATA_DIR / "tws_domain_vs_neighbours.csv")
 # ---------------------------------------------------------------------------
 # 5 — Mingomba (Zambian Copperbelt)
 # ---------------------------------------------------------------------------
-MINGOMBA_RANK_NOTE = '''**This is a reference, not a selection.**  The residual here is mostly river runoff,
-so it should be positive rather than zero, and the lowest RMSE does not mark the best
-product.  `PLOT_ET` was chosen on the dry control cell, where the balance should
-close.  FLDAS has no river flooding, so it may underestimate ET from Lake Bangweulu
-and its swamps, which lie in this mascon.'''
+MINGOMBA_RANK_NOTE = '''**This is a reference, not a selection.**  With $Q_{net}$ included the residual should
+be ≈ 0, apart from groundwater flow and errors in $Q_{net}$ itself, so a low RMSE can
+also mean that errors in ET and $Q_{net}$ cancel.  `PLOT_ET` was chosen on the dry
+control cell, which has no rivers.  FLDAS has no river flooding, so it may
+underestimate ET from Lake Bangweulu and its swamps, which lie in this mascon.
+
+The second table compares the RMSE with no rivers, with a constant $Q_{net}$, and with
+the Kafue seasonality.  If the borrowed seasonality is right, the last should be lowest.'''
+
+MINGOMBA_Q_MD = md('''
+## 9 — Per-ET-product diagnostics, rivers included
+
+$$P - ET - Q_{net} - \\Delta S = \\text{residual}$$
+
+Monthly net river outflow is estimated as
+
+$$Q_{net}(m) = Q_{FFR} \\; s(m) ,$$
+
+* $Q_{FFR}$, the **annual total**: net outflow of all rivers crossing the edge (§4,
+  Free-Flowing Rivers model).
+* $s(m)$, the **seasonality**: share of the annual volume in calendar month $m$ at the
+  Kafue gauge at Machiya Ferry (GRDC 1591406, just outside the south edge), over
+  complete October–September water years.  The shares sum to 1.
+
+**Limits.**  Every year gets the same $Q_{net}$, so wet and dry years are not
+distinguished; the gauge has no complete water year in the GRACE period.  The Kafue is
+also a small part of the total.  The Luapula dominates and drains Lake Bangweulu and
+its swamps, which probably delay and flatten its peak relative to the Kafue.
+''')
+
+MINGOMBA_Q_CELL = code('''
+KAFUE_GAUGE = 1591406          # Kafue at Machiya Ferry
+daily = pd.read_parquet(GRDC_DAILY)
+daily = daily[daily["grdc"] == KAFUE_GAUGE].set_index("date")["q"]
+q_share, q_years = gauge_seasonality(daily)
+qnet_km3 = q_share * river_budget.loc["TOTAL", "net_out_km3_yr"]          # km³ per calendar month
+qnet_tab = pd.DataFrame({"share": q_share, "Q_net_km3": qnet_km3,
+                         "Q_net_mm": qnet_km3 * 1e12 / block_area_m2_})
+qnet_tab.to_csv(DATA_DIR / "river_net_outflow_monthly.csv")
+print(f"Seasonality: {len(q_years)} complete water years, {min(q_years)}–{max(q_years)}")
+print(f"Annual total: {qnet_km3.sum():.1f} km³ = {qnet_tab['Q_net_mm'].sum():.0f} mm")
+display(qnet_tab.T.round(2))
+
+bal_q = with_net_outflow(bal, qnet_km3)          # residual = P − ET − Q_net − ΔS
+fig, ax = plt.subplots(figsize=(9, 3.6))
+resid_clim = with_et_product(bal, PLOT_ET).closure().groupby(lambda t: t.month)["resid_mm"].mean()
+ax.bar(qnet_tab.index, qnet_tab["Q_net_mm"], color="#0570b0", alpha=0.7, label="Q_net")
+ax.plot(resid_clim.index, resid_clim, "o-", color="0.3", label=f"P − ET − ΔS (ET = {PLOT_ET}), mean by month")
+ax.axhline(0, lw=0.5, color="0.5")
+ax.set_xticks(range(1, 13)); ax.set_xticklabels(bp.MONTH_LABELS)
+ax.set_ylabel("mm / month")
+ax.set_title("Estimated net river outflow and the residual it should explain")
+ax.legend(fontsize="small"); ax.grid(True, axis="y", lw=0.2)
+plt.tight_layout()
+fig.savefig(FIG_DIR / "river_seasonality.png", dpi=160, bbox_inches="tight")
+plt.show()
+''')
+
+_per_model = PER_MODEL_CELL.source
+assert _per_model.count("(bal, ") == 2 and _per_model.count("monthly residual by") == 1
+MINGOMBA_PER_MODEL_CELL = code(_per_model.replace("(bal, ", "(bal_q, ")
+                               .replace("monthly residual by", "monthly residual (rivers included) by"))
+
+_rank = "et_skill = et_product_skill(bal, min_coverage=0.75)"
+assert _rank in RANK_CELL.source and RANK_CELL.source.endswith("et_skill.round(3)")
+MINGOMBA_RANK_CELL = code(RANK_CELL.source.replace(_rank, _rank.replace("(bal,", "(bal_q,"))
+                          .replace("bal_plot = with_et_product(bal, PLOT_ET)",
+                                   "bal_plot = with_et_product(bal, PLOT_ET)          # without rivers, for §10 and §12")
+                          .replace("et_skill.round(3)", '''display(et_skill.round(3))
+
+bal_const = with_net_outflow(bal, pd.Series(qnet_km3.sum() / 12, index=range(1, 13)))
+rmse = pd.DataFrame({lab: et_product_skill(b, min_coverage=0.75)["rmse_common_km3"] for lab, b in
+                     [("no rivers", bal), ("constant Q_net", bal_const), ("Kafue seasonality", bal_q)]})
+rmse = rmse.loc[et_skill.index[et_skill["eligible"]]]
+rmse.to_csv(DATA_DIR / "et_product_rmse_by_river_term.csv")
+print("RMSE of the monthly residual (km³/month), same months throughout:")
+display(rmse.round(2))'''))
 
 
 MINGOMBA_RIVER_CELLS = [
@@ -1089,6 +1161,10 @@ def build_mingomba():
         ("assert DELTA_SHP.exists() and GRACE_NC.exists()", "assert GRACE_NC.exists()"),
         ("from src.discharge import load_mohembo_monthly\n", ""),
         ("from src.lateral_flux import per_model_fits, summarize_fits\n", ""),
+        ("from src.balance import (", "from src.discharge import gauge_seasonality\nfrom src.balance import ("),
+        ("with_et_product,\n", "with_et_product,\n                         with_net_outflow,\n"),
+        ("# ── Time window ──", 'GRDC_DAILY = Path.home() / "Projects/Mingomba/data/derived/grdc_daily.parquet"   # daily gauges, §9\n\n'
+                                "# ── Time window ──"),
         ("import matplotlib.pyplot as plt\n",
          "import matplotlib.pyplot as plt\nimport ee\nimport folium\nfrom shapely.geometry import Point, box\n"),
         ("describe, neighbour_block, block_area_m2", "describe, block_area_m2"),
@@ -1149,16 +1225,14 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
         with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
         with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
         md('''
-**The monthly residual still includes river outflow.**  The only river flow available
-(§4) is one long-term mean, not a monthly record.  Subtracting the same amount every
-month would shift the residual but miss the wet-season peak, and leave a seasonal
-signal that is only missing river seasonality.  So `qin=None` here, and the rivers
-enter where a long-term mean is meaningful: the cumulative plot (§10) and the annual
-budget (§13).
+**The monthly residual here still includes river outflow** (`qin=None`): the only flow
+of all the rivers (§4) is one long-term mean, not a monthly record.  §9 adds an
+**estimated** monthly outflow with seasonality borrowed from a Kafue gauge.  The
+cumulative plot (§10) and the annual budget (§13) use the long-term mean.
 '''),
         balance_cell(False, '',
                      "P − ET − ΔS  (= net outflow; positive expected)"),
-        md("## 9 — Per-ET-product diagnostics"), PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), RANK_CELL,
+        MINGOMBA_Q_MD, MINGOMBA_Q_CELL, MINGOMBA_PER_MODEL_CELL, rank_md(MINGOMBA_RANK_NOTE), MINGOMBA_RANK_CELL,
         plots_md("## 10 — Mass-balance plots"), MINGOMBA_PLOTS_CELL,
         md('''
 In the cumulative plot, $Q_{net}$ is the constant long-term net river outflow from §4.

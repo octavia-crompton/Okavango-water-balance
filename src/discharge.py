@@ -80,3 +80,25 @@ def load_mohembo_monthly(area_m2: float, path: str | Path = MOHEMBO_MONTHLY,
     print(f"Mohembo: {out['Qin_m3s'].notna().sum()} months "
           f"({out.index.min().date()} → {out.index.max().date()}), gap-filled {n_filled}")
     return out.reset_index()
+
+
+def gauge_seasonality(daily: pd.Series, first_month: int = 10) -> tuple[pd.Series, list[int]]:
+    """Share of the annual flow volume in each calendar month (sums to 1).
+
+    ``daily``: daily discharge with a DatetimeIndex.  Only complete water years
+    (starting in ``first_month``, named by the year they end in) are used, so gaps
+    do not tilt the shape.  Returns the shares, indexed 1–12, and the years used.
+    """
+    q = daily.dropna()
+    q = q[~q.index.duplicated()]
+    wy = np.asarray(q.index.year + ((q.index.month >= first_month) & (first_month > 1)))
+    n = q.groupby(wy).size()
+    start = lambda y: pd.Timestamp(y, first_month, 1)
+    off = 1 if first_month > 1 else 0
+    years = [int(y) for y in n.index if n[y] == (start(y - off + 1) - start(y - off)).days]
+    if not years:
+        raise ValueError("no complete water year in the gauge record")
+    q = q[np.isin(wy, years)]
+    share = q.groupby(q.index.month).sum() / q.sum()
+    share.index.name = "month"
+    return share.rename("share"), years

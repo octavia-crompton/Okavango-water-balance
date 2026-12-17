@@ -73,10 +73,18 @@ class Balance:
     tws_fill_months: int = 0
     min_et_products: int = 1
     et_source: str = "median of products"     # what ET_mm / ET_km3 hold, for plot labels
+    net_outflow: bool = False                 # Qin holds −Q_net (see with_net_outflow)
 
     @property
     def flux_cols(self) -> list[str]:
         return (["Qin_km3"] if self.has_qin else []) + ["P_km3"]
+
+    @property
+    def flux_label(self) -> str:
+        """The flux terms as text, for plot labels."""
+        if self.net_outflow:
+            return "P − ET − Q_net"
+        return ("Qin + " if self.has_qin else "") + "P − ET"
 
     def closure(self) -> pd.DataFrame:
         """Rows with every balance term present."""
@@ -295,3 +303,21 @@ def with_et_product(bal: Balance, product: str) -> Balance:
     df["ET_mm"] = bal.et_mm_wide[product]
     _set_residual(df, bal.has_qin)
     return replace(bal, df=df, et_source=product)
+
+
+def with_net_outflow(bal: Balance, qnet_km3: pd.Series) -> Balance:
+    """Copy of ``bal`` with a monthly net river outflow, the same in every year.
+
+    ``qnet_km3``: km³ per calendar month, indexed 1–12, positive out of the domain.
+    It is stored as a negative inflow (``Qin = −Q_net``), so the residual becomes
+    ``P − ET − Q_net − ΔS`` and the per-product functions include it.
+    """
+    if bal.has_qin:
+        raise ValueError("the balance already has a river term")
+    if sorted(qnet_km3.index) != list(range(1, 13)) or qnet_km3.isna().any():
+        raise ValueError("qnet_km3 needs one value for each month 1–12")
+    df = bal.df.copy()
+    df["Qin_km3"] = -qnet_km3.reindex(df.index.month).to_numpy()
+    df["Qin_mm"] = df["Qin_km3"] * 1e12 / bal.area_m2
+    _set_residual(df, True)
+    return replace(bal, df=df, has_qin=True, net_outflow=True)

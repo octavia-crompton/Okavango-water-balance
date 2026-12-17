@@ -172,17 +172,18 @@ def plot_cumulative(bal: Balance, title: str, save=None, qnet_out_km3_month: flo
     """Σ ΔS vs Σ(Qin + P − ET) over closure months, plus the cumulative residual.
 
     ``qnet_out_km3_month``: optional constant net river outflow (a long-term mean).
-    Adds Σ(flux − Q_net) and the cumulative closure error that is left once the
-    rivers are removed; the balance itself is not modified.
+    Σ(flux − Q_net) and the cumulative closure error are then drawn instead of
+    Σ flux and the residual; the balance itself is not modified.
     """
     d = bal.closure()
     flux = d[bal.flux_cols].sum(axis=1) - d["ET_km3"]
-    lab = "∑(" + ("Qin + " if bal.has_qin else "") + "P − ET)"
+    lab = f"∑({bal.flux_label})"
     fig, ax = plt.subplots(figsize=(13, 4.5))
     ax.plot(d.index, d["dS_km3"].cumsum(), color=C_DS, ls=":", lw=2, label="∑ΔS (GRACE)")
-    ax.plot(d.index, flux.cumsum(), color=C_Q, lw=2, label=lab)
-    ax.plot(d.index, d["resid_km3"].cumsum(), color=C_RES, ls="--", lw=1.5, label="∑ residual")
-    if qnet_out_km3_month is not None:
+    if qnet_out_km3_month is None:
+        ax.plot(d.index, flux.cumsum(), color=C_Q, lw=2, label=lab)
+        ax.plot(d.index, d["resid_km3"].cumsum(), color=C_RES, ls="--", lw=1.5, label="∑ residual")
+    else:
         ax.plot(d.index, (flux - qnet_out_km3_month).cumsum(), color="#d95f02", lw=2,
                 label=lab[:-1] + " − Q_net)")
         ax.plot(d.index, (d["resid_km3"] - qnet_out_km3_month).cumsum(), color="#d95f02", ls="--", lw=1.2,
@@ -206,7 +207,7 @@ def plot_cumulative(bal: Balance, title: str, save=None, qnet_out_km3_month: flo
 def plot_per_model_cumulative(bal: Balance, title_prefix: str, fig_dir=None):
     """One cumulative panel per ET product (saved under fig_dir/single-model/<product>/)."""
     base = bal.df[bal.flux_cols + ["dS_km3"]].dropna()
-    lab = "∑(" + ("Qin + " if bal.has_qin else "") + "P − ET)"
+    lab = f"∑({bal.flux_label})"
     models = [m for m in bal.et_km3_wide.columns if bal.et_km3_wide[m].reindex(base.index).notna().sum() >= 6]
     fig, axes = _grid(len(models), h=3.2)
     for ax, m in zip(axes, models):
