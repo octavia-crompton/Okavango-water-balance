@@ -173,7 +173,6 @@ plt.tight_layout(); plt.show()
 ''')
 
 OKAVANGO_ET_COVERAGE = "product coverage thins\nfrom 6–8 products through 2024 to 4 in 2025 and 3 in 2026."
-MINGOMBA_ET_COVERAGE = "product coverage thins\nfrom 6–8 products through 2024 to 4 in 2025 and 2–3 in 2026."
 
 
 def balance_md(heading="## Mass-balance assembly", et_coverage=OKAVANGO_ET_COVERAGE):
@@ -912,23 +911,68 @@ tws_table.to_csv(DATA_DIR / "tws_domain_vs_neighbours.csv")
 # ---------------------------------------------------------------------------
 # 5 — Mingomba (Zambian Copperbelt)
 # ---------------------------------------------------------------------------
-MINGOMBA_RANK_NOTE = '''**This is a reference, not a selection.**  With $Q_{net}$ included the residual should
-be ≈ 0, apart from groundwater flow and errors in $Q_{net}$ itself, so a low RMSE can
-also mean that errors in ET and $Q_{net}$ cancel.  `PLOT_ET` was chosen on the dry
-control cell, which has no rivers.  FLDAS has no river flooding, so it may
-underestimate ET from Lake Bangweulu and its swamps, which lie in this mascon.
+MINGOMBA_GRACE_MD = md('''
+## 7 — GRACE TWS over the domain
 
-The second table compares the RMSE with no rivers, with a constant $Q_{net}$, and with
-the Kafue seasonality.  If the borrowed seasonality is right, the last should be lowest.'''
+Storage comes from the **local JPL netCDF**; all pixels in a mascon share one series.
+Each solution is dated by the midpoint of its `time_bounds`.
+''')
+
+MINGOMBA_ASSEMBLY_MD = md('''
+## 8 — Mass-balance assembly
+
+All terms are placed on a continuous month-start grid.
+
+* **ΔS:** centred difference `(S[t+1] − S[t−1]) / 2`, because a GRACE solution is the
+  mean state of its month while P, ET and Q are month totals.
+* **GRACE gaps:** a single missing month is interpolated (`fill_tws_gap_months=1`).
+  Longer gaps, including the 11 months between the two missions, are left empty.  Hollow
+  markers in the ΔS panel show months that depend on an interpolated month.
+* **ET:** the median of the available products, used only where at least 4 contribute
+  (`min_et_products=4`).  Coverage thins from 6–8 products through 2024 to 4 in 2025 and
+  2–3 in 2026.
+* **Rivers:** not in this residual (`qin=None`), because the rivers of §4 have one
+  long-term mean flow, not a monthly record.  §9 and §12 add an **estimated** monthly
+  outflow; §10 and §13 use the long-term mean.
+''')
+
+MINGOMBA_RANK_MD = md('''
+### ET products ranked by monthly residual
+
+**A reference, not a selection**
+
+* A low RMSE can mean that errors in ET and $Q_{net}$ cancel.
+* `PLOT_ET` (FLDAS) was chosen on the dry control cell, which has no rivers.  FLDAS has
+  no river flooding, so it may underestimate ET from Lake Bangweulu and its swamps.
+
+**First table**
+
+* RMSE includes the bias.  A positive bias means ET is too low to balance the other terms.
+* Every product is scored on the **same months**: those reported by all products that
+  cover at least 75 % of the months with the other terms.
+* Products below 75 % are listed last (`eligible = False`).
+
+**Second table:** RMSE with no rivers, with a constant $Q_{net}$, and with the Kafue
+seasonality.
+
+* The last two remove the same annual total, so the mean residual is almost the same.
+  Only the timing differs, and RMSE is computed month by month, so it does change.
+* If the borrowed seasonality is right, the last column should be lowest.
+''')
+
+MINGOMBA_PLOTS_MD = md('''
+## 10 — Mass-balance plots
+
+ET here is one product, `PLOT_ET` (FLDAS), as in every mass-balance notebook, not the
+median.  Closure months are those where it and every other term exist.
+''')
 
 MINGOMBA_Q_MD = md('''
 ## 9 — Per-ET-product diagnostics, rivers included
 
 $$P - ET - Q_{net} - \\Delta S = \\text{residual}$$
 
-Monthly net river outflow is estimated as
-
-$$Q_{net}(m) = Q_{FFR} \\; s(m) ,$$
+Monthly net river outflow is estimated as $Q_{net}(m) = Q_{FFR} \\; s(m)$:
 
 * $Q_{FFR}$, the **annual total**: net outflow of all rivers crossing the edge (§4,
   Free-Flowing Rivers model).
@@ -936,10 +980,12 @@ $$Q_{net}(m) = Q_{FFR} \\; s(m) ,$$
   Kafue gauge at Machiya Ferry (GRDC 1591406, just outside the south edge), over
   complete October–September water years.  The shares sum to 1.
 
-**Limits.**  Every year gets the same $Q_{net}$, so wet and dry years are not
-distinguished; the gauge has no complete water year in the GRACE period.  The Kafue is
-also a small part of the total.  The Luapula dominates and drains Lake Bangweulu and
-its swamps, which probably delay and flatten its peak relative to the Kafue.
+**Limits**
+
+* Every year gets the same $Q_{net}$, so wet and dry years are not distinguished.  The
+  gauge has no complete water year in the GRACE period.
+* The Kafue is a small part of the total.  The Luapula dominates, and Lake Bangweulu and
+  its swamps probably delay and flatten its peak.
 ''')
 
 MINGOMBA_Q_CELL = code('''
@@ -987,10 +1033,14 @@ df_et = pd.concat([df_et, df_v6], ignore_index=True)
 """))
 
 MINGOMBA_SSEBOP_MD = md('''
-**Two SSEBop versions.**  `USGS_SSEBop` is v5 (MODIS), which ends in May 2022.
-`SSEBop_v6` is the current version (VIIRS), from February 2012 to the present.  They are
-shown as separate products because v6 is a different record, not a continuation of v5.
-v6 is left out of the ET median, so that SSEBop is not counted twice.
+**Two SSEBop versions**
+
+| Product | Version | Sensor | Period | In the ET median |
+|---|---|---|---|---|
+| `USGS_SSEBop` | v5 | MODIS | 2003 – May 2022 | yes |
+| `SSEBop_v6` | v6 | VIIRS | Feb 2012 – present | no, so that SSEBop is not counted twice |
+
+v6 is a different record, not a continuation of v5, so the two are not joined.
 ''')
 
 _bal = balance_cell(False, '', "P − ET − ΔS  (= net outflow; positive expected)").source
@@ -1001,15 +1051,14 @@ MINGOMBA_BALANCE_CELL = code(_bal.replace(
           '                       not_in_median=("SSEBop_v6",))      # v5 is already in the median'))
 
 MINGOMBA_CUM_MD = md('''
-**Reading the cumulative panels against the annual budget (§13).**  The two can rank
-products differently:
+**Why these panels and the annual budget (§13) can rank products differently**
 
-* A cumulative line stays close to ∑ΔS when errors of opposite sign cancel, within a year
-  or between years.  It does not show that individual months are right.
-* The panels sum whatever months are available.  Most months lost to GRACE gaps are in the
-  dry season, so a product whose error differs between seasons looks better or worse than
-  in §13, where every calendar month has the same weight.
-* Products cover different periods, and each panel has its own vertical scale.
+* **Cancelling errors.**  A cumulative line stays close to ∑ΔS when errors of opposite
+  sign cancel, within a year or between years.  Individual months can still be wrong.
+* **Missing months.**  The panels sum the months available, and most months lost to GRACE
+  gaps are in the dry season.  §13 gives every calendar month the same weight.
+* **Different periods and scales.**  Products cover different periods, and each panel has
+  its own vertical scale.
 ''')
 
 _rank = "et_skill = et_product_skill(bal, min_coverage=0.75)"
@@ -1031,12 +1080,14 @@ display(rmse.round(2))'''))
 KAFUE_CHECK_MD = md('''
 ### Check: upper Kafue, gauged and modelled
 
-The Kafue is the only river here with gauges to test the modelled flows.  Five GRDC
-gauges on its main stem are paired with the model reach at the same place (catchment
-areas within 5 %).  Both are means over 1971–2000: the gauge uses its complete
-October–September water years in that period, the model is a single long-term mean.
-Machiya Ferry is ~17 km south of the mascon, so it is paired with the reach where the
-Kafue leaves the mascon.
+The Kafue is the only river here with gauges to test the modelled flows.
+
+* **Pairs.**  Five GRDC gauges on the main stem, each with the model reach at the same
+  place (catchment areas within 5 %).
+* **Period.**  Means over 1971–2000.  The gauge uses its complete October–September water
+  years; the model gives one long-term mean.
+* **Machiya Ferry** is ~17 km south of the mascon, so it is paired with the reach where
+  the Kafue leaves the mascon.
 ''')
 
 KAFUE_CHECK_CELL = code('''
@@ -1214,11 +1265,13 @@ display(m)
 '''),
     KAFUE_CHECK_MD, KAFUE_CHECK_CELL,
     md('''
-**How far to trust this.**  The geometry is checked above; the flows are not.  The
-modelled Kafue agrees with its gauges, but the Luapula dominates the total and no
-Luapula or Chambeshi gauge record is available here.  The Luapula drains Lake
-Bangweulu and its swamps, where evaporation is large; if the global model
-underestimates it, the modelled Luapula flow, and so the net outflow, is too high.
+**How far to trust this**
+
+* **Geometry:** checked above.
+* **Kafue flows:** agree with the gauges.
+* **Luapula flows:** not checked, and they dominate the total.  No Luapula or Chambeshi
+  gauge record is available here.  The Luapula drains Lake Bangweulu and its swamps, where
+  evaporation is large; if the model underestimates it, the net outflow is too high.
 '''),
 ]
 
@@ -1231,7 +1284,7 @@ MINGOMBA_PLOTS_CELL = code(PLOTS_CELL.source.replace(
 
 
 MINGOMBA_TYPE_MD = md('''
-### The same budget, by what drives each ET product
+### The same budget, by type of ET product
 
 | Group | Products | Main inputs |
 |---|---|---|
@@ -1240,11 +1293,13 @@ MINGOMBA_TYPE_MD = md('''
 | Optical satellite | MOD16, PML v2.2a | MODIS vegetation and surface reflectance, plus reanalysis weather |
 | Land or water-balance model | FLDAS, ERA5-Land, TerraClimate | Weather and rainfall data; no satellite measurement of ET or surface temperature |
 
-**No product is based on remote sensing alone**: all of them need weather data such as
-radiation, humidity or reference ET.  SSEBop comes closest, because surface temperature
-sets the fraction of reference ET.  The weather data are reanalyses or gridded
-observations, not free-running global climate models.  The groups are simplified: each
-product is placed by the input that mainly sets its water stress or ET signal.
+* **No product is based on remote sensing alone.**  All need weather data such as
+  radiation, humidity or reference ET.  SSEBop comes closest, because surface temperature
+  sets the fraction of reference ET.
+* **The weather data** are reanalyses or gridded observations, not free-running global
+  climate models.
+* **The groups are simplified.**  Each product is placed by the input that mainly sets its
+  ET signal.
 ''')
 
 MINGOMBA_TYPE_CELL = code('''
@@ -1284,13 +1339,13 @@ print("SSEBop v6 (from 2012) and WaPOR (from 2018) cover shorter periods than th
 MINGOMBA_PRECIP_MD = md('''
 ### Other rainfall products
 
-Rainfall is the largest term, so it is tested like ET, with three products:
+Rainfall is the largest term, so it is tested like ET.
 
-* **CHIRPS v2**: satellite infrared plus rain gauges.  It is the $P$ in §8–§13, as in the
-  other mass-balance notebooks.  Its producers plan to stop it after December 2026.
-* **CHIRPS v3**: its replacement, with more gauges.
-* **ERA5-Land**: rainfall from the ERA5 reanalysis, with no direct use of African rain gauges,
-  so it is the most independent of the three.
+| Product | Based on | Note |
+|---|---|---|
+| CHIRPS v2 | Satellite infrared and rain gauges | The $P$ in §8–§13; due to end after December 2026 |
+| CHIRPS v3 | The same, with more gauges | Replaces v2 |
+| ERA5-Land | ERA5 reanalysis, no African rain gauges | The most independent of the three |
 
 §14 repeats the annual budget with each of them.
 ''')
@@ -1332,28 +1387,29 @@ plt.show()
 
 MINGOMBA_PRECIP_NOTE = md('''
 **Similar means hide different histories.**  ERA5-Land and CHIRPS v2 have almost the same
-long-term mean, but ERA5-Land is lower in 2003–2011 and higher in 2015–2025, by about
-75 mm/yr each way, and their yearly totals correlate weakly.  The choice of rainfall
-therefore matters most for ET products with short, recent records (SSEBop v6 and WaPOR).
+long-term mean, but ERA5-Land is about 75 mm/yr lower in 2003–2011 and higher in
+2015–2025.  The choice of rainfall therefore matters most for ET products with short,
+recent records (SSEBop v6 and WaPOR).
 ''')
 
 MINGOMBA_P_ET_MD = md('''
-## 14 — Closure for every rainfall and ET pair
+## 14 — The annual budget with other rainfall
 
-The annual budget of §13, repeated for each rainfall product.  Blue cells have water left
-over ($P$ too high or ET too low); red cells are short of water.  $Q_{net}$ and $\\Delta S$
-are the same in every column.  Within a row all columns use the same months; rows differ,
-because the ET products cover different periods.
+The chart of §13, repeated with CHIRPS v3 and ERA5-Land as $P$.
 
-**Boxed cells pair an ET product with the rainfall that forces it** (FLDAS with CHIRPS v2,
-ERA5-Land with ERA5-Land).  These pairs are consistent, but not independent tests: a
-model's ET follows its own rainfall, so part of any rainfall error cancels.
+* **Bars:** $P - ET - \\Delta S$, in the same order as §13.  The gap between a bar and the
+  dashed line is the closure error.
+* **What changes:** only $P$.  $Q_{net}$ and $\\Delta S$ are the same as in §13.
+* **First table:** closure error (mm/yr) for every rainfall and ET pair.
+* **Second table:** RMSE of the monthly residual, for the ET products with at least 75 %
+  coverage, on the same months throughout.
 
-Do not pick the pair nearest zero as the best one.  An error in $Q_{net}$ shifts every cell
-by the same amount, and errors in $P$ and ET can cancel.
+**Consistent pairs are not independent tests.**  FLDAS is forced with CHIRPS v2 and
+ERA5-Land ET with ERA5-Land rainfall.  A model's ET follows its own rainfall, so part of
+any rainfall error cancels.
 
-The second table gives the RMSE of the monthly residual, for the ET products with at least
-75 % coverage and on the same months throughout.
+**Do not pick the pair nearest the line as the best one.**  An error in $Q_{net}$ shifts
+every bar by the same amount, and errors in $P$ and ET can cancel.
 ''')
 
 MINGOMBA_P_ET_CELL = code('''
@@ -1372,26 +1428,23 @@ p_et = p_et.sort_values("CHIRPS v2", ascending=False)
 p_et.index.name = "ET source"
 p_et.to_csv(DATA_DIR / "closure_by_precip_and_et.csv")
 
-OWN_RAIN = {"FLDAS_Evap": "CHIRPS v2", "ERA5Land_totalET": "ERA5-Land"}
-lim = np.ceil(p_et.abs().max().max() / 50) * 50
-fig, ax = plt.subplots(figsize=(7.5, 6))
-im = ax.imshow(p_et, cmap="RdBu", vmin=-lim, vmax=lim, aspect="auto")
-for i, et in enumerate(p_et.index):
-    for j, k in enumerate(p_et.columns):
-        v = p_et.loc[et, k]
-        ax.text(j, i, f"{v:+.0f}", ha="center", va="center", color="white" if abs(v) > 0.6 * lim else "#191919")
-        if OWN_RAIN.get(et) == k:
-            ax.add_patch(plt.Rectangle((j - 0.47, i - 0.45), 0.94, 0.9, fill=False, ec="#191919", lw=2))
-ax.set_xticks(range(p_et.shape[1])); ax.set_xticklabels(p_et.columns)
-ax.set_yticks(range(len(p_et))); ax.set_yticklabels(p_et.index)
-ax.set_xticks(np.arange(-0.5, p_et.shape[1]), minor=True); ax.set_yticks(np.arange(-0.5, len(p_et)), minor=True)
-ax.grid(which="minor", color="white", lw=2); ax.tick_params(which="both", length=0)
-ax.spines[:].set_visible(False)
-ax.set_xlabel("Rainfall product"); ax.set_ylabel("ET source")
-ax.set_title(f"{DOMAIN_LABEL} — annual closure error (mm / year)\\nbox = ET product forced with that rainfall")
-fig.colorbar(im, ax=ax, shrink=0.8, label="P − ET − Q_net − ΔS (mm / year)")
+display(p_et.round(0))
+
+others = [k for k in p_et.columns if k != "CHIRPS v2"]          # CHIRPS v2 is the chart in §13
+fig, axes = plt.subplots(1, len(others), figsize=(13, 4.6), sharex=True, sharey=True)
+for ax, k in zip(axes, others):
+    bars = (p_et[k] + net_outflow_mm).reindex(order.index)          # P − ET − ΔS, in the order of §13
+    ax.barh(bars.index, bars, color=["#e6550d" if e == PLOT_ET else "0.6" for e in bars.index])
+    ax.axvline(net_outflow_mm, color="#08306b", lw=2, ls="--",
+               label=f"Modelled net river outflow ({net_outflow_mm:.0f} mm/yr)")
+    ax.axvline(0, color="k", lw=0.8)
+    ax.set_xlabel("P − ET − ΔS (mm / year)")
+    ax.set_title(f"P = {k}")
+    ax.grid(True, axis="x", lw=0.2)
+axes[-1].legend(loc="upper right", fontsize="small")
+fig.suptitle(f"{DOMAIN_LABEL} — annual residual by ET source ({PLOT_ET} in orange)")
 plt.tight_layout()
-fig.savefig(FIG_DIR / "closure_by_precip_and_et.png", dpi=160, bbox_inches="tight")
+fig.savefig(FIG_DIR / "annual_residual_by_precip.png", dpi=160, bbox_inches="tight")
 plt.show()
 
 p_rmse = pd.DataFrame({k: et_product_skill(with_net_outflow(b, qnet_km3), min_coverage=0.75)
@@ -1431,21 +1484,26 @@ def build_mingomba():
         md('''
 # Mass Balance — Mingomba (Zambian Copperbelt)
 
-Monthly water budget over the single JPL mascon that holds the Mingomba Project
-(Chililabombwe District, Zambia).  The mascon is ~3° wide, so this is a regional
-budget, not one for the site or the mine: it spans the upper Kafue headwaters and,
-to the north and east, Lake Bangweulu and part of the Luapula basin.
+Monthly water budget over the JPL mascon that holds the Mingomba Project
+(Chililabombwe District, Zambia).
 
-$$P - ET - \\Delta S = Q_{out} - Q_{in} + G \\;(\\text{residual})$$
+$$P - ET - \\Delta S = Q_{net} + G \\;(\\text{residual})$$
 
-No gauge measures the river flow across the mascon's edges during the GRACE
-period, so `qin=None` and the residual is the **net** outflow by rivers and
-groundwater.  This is a wet region that exports water, so the residual should be
-**positive**.  §4 finds every river that crosses the edge and adds up its modelled
-long-term flow; §13 includes it in the annual budget.
+* **Scale.**  The mascon is ~3° wide, so this is a regional budget, not one for the site
+  or the mine.  It spans the upper Kafue headwaters, Lake Bangweulu and part of the
+  Luapula basin.
+* **Rivers.**  No gauge measures the flow across the mascon's edges during the GRACE
+  period, so the residual is the net outflow by rivers ($Q_{net}$) and groundwater ($G$).
+  The region exports water, so it should be **positive**.
+* **Related.**  GRACE storage maps of the wider region: `grace_mascons_mingomba.ipynb`.
 
-Pipeline: `src/` modules, as in the other mass-balance notebooks.  The GRACE
-storage maps of the wider region are in `grace_mascons_mingomba.ipynb`.
+| Sections | Content |
+|---|---|
+| 1–3 | Setup, the mascon, its Earth Engine geometry |
+| 4 | Rivers crossing the edge: modelled net outflow $Q_{net}$ |
+| 5–7 | ET (nine products), rainfall (three products), GRACE storage |
+| 8–12 | Monthly balance, per-product diagnostics, plots, seasonality |
+| 13–14 | Annual budget by ET product, then with other rainfall |
 '''),
         md("## 1 — Setup"), code(src),
         code('''
@@ -1475,29 +1533,23 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
         *MINGOMBA_RIVER_CELLS,
         md("## 5 — Monthly ET over the Mingomba mascon"), MINGOMBA_ET_CELL, MINGOMBA_SSEBOP_MD,
         md("## 6 — Precipitation"), CHIRPS_CELL, MINGOMBA_PRECIP_MD, MINGOMBA_PRECIP_CELL, MINGOMBA_PRECIP_NOTE,
-        with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
-        with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
-        md('''
-**The monthly residual here still includes river outflow** (`qin=None`): the only flow
-of all the rivers (§4) is one long-term mean, not a monthly record.  §9 adds an
-**estimated** monthly outflow with seasonality borrowed from a Kafue gauge.  The
-cumulative plot (§10) and the annual budget (§13) use the long-term mean.
-'''),
+        MINGOMBA_GRACE_MD, GRACE_CELL,
+        MINGOMBA_ASSEMBLY_MD,
         MINGOMBA_BALANCE_CELL,
-        MINGOMBA_Q_MD, MINGOMBA_Q_CELL, MINGOMBA_PER_MODEL_CELL, MINGOMBA_CUM_MD, rank_md(MINGOMBA_RANK_NOTE), MINGOMBA_RANK_CELL,
-        plots_md("## 10 — Mass-balance plots"), MINGOMBA_PLOTS_CELL,
+        MINGOMBA_Q_MD, MINGOMBA_Q_CELL, MINGOMBA_PER_MODEL_CELL, MINGOMBA_CUM_MD, MINGOMBA_RANK_MD, MINGOMBA_RANK_CELL,
+        MINGOMBA_PLOTS_MD, MINGOMBA_PLOTS_CELL,
         md('''
-In the cumulative plot, $Q_{net}$ is the constant long-term net river outflow from §4.
-If the rivers explain the long-term drift, ∑(P − ET − Q_net) should follow ∑ΔS.  Judge
-it by the trend only: within each year the two differ because $Q_{net}$ has no seasons.
+**Cumulative plot.**  $Q_{net}$ is the constant long-term outflow from §4.  If the rivers
+explain the long-term drift, ∑(P − ET − Q_net) follows ∑ΔS.  Judge the trend only: within
+a year the two differ because this $Q_{net}$ has no seasons.
 '''),
         md("## 11 — Save outputs"), save_cell(False, lateral=False),
         md('''
 ## 12 — Seasonality
 
-$Q_{net}$ is the monthly net river outflow from §9: the Free-Flowing Rivers annual total,
-spread over the year with the Kafue gauge's seasonality.  It is the same every year, so
-it has no error bar.  The residual is $P - ET - Q_{net} - \\Delta S$.
+* **$Q_{net}$:** the monthly net river outflow from §9.  It is the same every year, so it
+  has no error bar.
+* **Residual:** $P - ET - Q_{net} - \\Delta S$.
 '''),
         code('''
 d = with_et_product(bal_q, PLOT_ET).closure().assign(Qnet_mm=lambda x: -x["Qin_mm"])      # rivers included
@@ -1513,18 +1565,17 @@ print(clim[[c for c in clim.columns if c.endswith("_mean")]].round(1).to_string(
 
 $$P - ET - Q_{net} - \\Delta S = \\text{closure error}$$
 
-$Q_{net}$ is the **modelled net river outflow** from §4.  A positive closure error
-means ET is too low (or $P$ too high), negative the reverse, apart from any error
-in the modelled flow and net groundwater flow $G$.  The chart shows the same budget
-before $Q_{net}$ is removed: the gap between a bar and the dashed line is the closure
-error.
+* **$Q_{net}$:** the modelled net river outflow from §4.
+* **Sign:** positive means ET is too low or $P$ too high; negative the reverse.  Errors in
+  the modelled flow and net groundwater flow $G$ also end up here.
+* **Chart:** the same budget before $Q_{net}$ is removed.  The gap between a bar and the
+  dashed line is the closure error.
+* **Annual values:** the sum of the twelve calendar-month means, so months lost to GRACE
+  gaps do not tilt them towards one season.
 
-It is an order-of-magnitude check.  The flows are a 1971–2000 mean from a global
-model, the other terms cover 2002–2025, and the Luapula, which dominates, has not
-been checked against a gauge.
-
-Annual values average the twelve calendar-month means, so months lost to GRACE
-gaps do not tilt them towards one season.
+**An order-of-magnitude check.**  The flows are a 1971–2000 mean from a global model, the
+other terms cover 2002–2025, and the Luapula, which dominates, has not been checked
+against a gauge.
 '''),
         code('''
 def annual(d, col):
