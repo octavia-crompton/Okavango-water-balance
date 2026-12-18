@@ -9,7 +9,7 @@ Qin + P − ET − ΔS = residual          (residual = Qout + G + errors)
 | Term | Source | Module |
 |---|---|---|
 | Qin | GRDC monthly mean discharge at Mohembo (1357100), gap-filled ≤ 2 months | `src/discharge.py` |
-| P | CHIRPS daily, summed to months (Earth Engine) | `src/precip.py` |
+| P | CHIRPS v2 daily, summed to months (Earth Engine); Mingomba also tests CHIRPS v3 and ERA5-Land | `src/precip.py` |
 | ET | median of up to 8 products: MOD16A2GF, PML v2, TerraClimate, FLDAS, ERA5-Land, SSEBop, WaPOR v3 (Earth Engine) and GLEAM v4.2a (local netCDFs) | `src/et_products.py`, `src/ee_monthly.py` |
 | ΔS | JPL RL06.3M mascon TWS from the local netCDF, centred difference | `src/grace_blocks.py`, `src/balance.py` |
 
@@ -90,6 +90,10 @@ notebook and saved to `geometry_info.txt`.
   VIIRS, 2012 onward) is not spliced on: over the 124 shared months it differs by
   −14 % (dry control) to +27 % (NE block), with a different seasonal cycle.
   The Mingomba notebook adds v6 as a separate ninth product, outside the ET median.
+* **Rainfall is tested only in the Mingomba notebook.** CHIRPS v2 is the P of every
+  notebook. Mingomba §6 compares it with CHIRPS v3 and ERA5-Land, and §14 gives the
+  annual closure error for every rainfall and ET pair. CHIRPS v2 is due to end after
+  December 2026, so the notebooks will eventually need to move to v3.
   SSEBop's May 2022 value over the Aral Sea (110 mm) is masked in that notebook.
 * **Lateral-flux terms** (`α × TWS head difference` between adjacent blocks)
   are fitted by bounded least squares on *monthly* residuals with an
@@ -128,4 +132,5 @@ notebook and saved to `geometry_info.txt`.
 `lateral_flux_1p.csv` / `lateral_flux_2p.csv` (not for Mingomba), `geometry_info.txt`, and the PNG
 figures. Mingomba only: `ffr_edge_reaches.geojson` / `ffr_domain_rivers.geojson`
 (Free-Flowing Rivers reaches as fetched), `river_crossings.csv` (every crossing,
-marked in or out) and `river_net_outflow.csv` (totals per river).
+marked in or out), `river_net_outflow.csv` (totals per river),
+`precip_chirps_v3.csv` / `precip_era5_land.csv`, and `closure_by_precip_and_et.csv`.

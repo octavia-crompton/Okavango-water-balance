@@ -109,7 +109,7 @@ def plot_balance_panels(bal: Balance, title_prefix: str, save=None):
     df = bal.df
     fig, axes = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
     ax = axes[0]
-    ax.bar(df.index, df["P_mm"], width=25, color="steelblue", alpha=0.7, label="P (CHIRPS)")
+    ax.bar(df.index, df["P_mm"], width=25, color="steelblue", alpha=0.7, label=f"P ({bal.p_source})")
     if bal.has_qin:
         ax.plot(df.index, df["Qin_mm"], lw=1, color=C_Q, label="Qin (Mohembo, mm over domain)")
     ax.set_ylabel("mm / month")
@@ -149,7 +149,7 @@ def plot_terms(bal: Balance, title: str, save=None, window: int = 3):
     terms = {}
     if bal.has_qin:
         terms["Qin (Mohembo)"] = (df["Qin_km3"], C_Q, "-")
-    terms["P (CHIRPS)"] = (df["P_km3"], C_P, "--")
+    terms[f"P ({bal.p_source})"] = (df["P_km3"], C_P, "--")
     terms[f"−ET ({bal.et_source})"] = (-df["ET_km3"], "#8856a7", "-.")
     terms[f"ΔS (GRACE, {bal.ds_scheme})"] = (df["dS_km3"], C_DS, ":")
     ds_label = f"ΔS (GRACE, {bal.ds_scheme})"

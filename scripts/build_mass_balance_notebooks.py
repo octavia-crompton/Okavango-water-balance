@@ -1016,7 +1016,7 @@ _rank = "et_skill = et_product_skill(bal, min_coverage=0.75)"
 assert _rank in RANK_CELL.source and RANK_CELL.source.endswith("et_skill.round(3)")
 MINGOMBA_RANK_CELL = code(RANK_CELL.source.replace(_rank, _rank.replace("(bal,", "(bal_q,"))
                           .replace("bal_plot = with_et_product(bal, PLOT_ET)",
-                                   "bal_plot = with_et_product(bal, PLOT_ET)          # without rivers, for §10 and §12")
+                                   "bal_plot = with_et_product(bal, PLOT_ET)          # without rivers, for §10")
                           .replace("et_skill.round(3)", '''display(et_skill.round(3))
 
 bal_const = with_net_outflow(bal, pd.Series(qnet_km3.sum() / 12, index=range(1, 13)))
@@ -1281,6 +1281,128 @@ print("SSEBop v6 (from 2012) and WaPOR (from 2018) cover shorter periods than th
 ''')
 
 
+MINGOMBA_PRECIP_MD = md('''
+### Other rainfall products
+
+Rainfall is the largest term, so it is tested like ET, with three products:
+
+* **CHIRPS v2**: satellite infrared plus rain gauges.  It is the $P$ in §8–§13, as in the
+  other mass-balance notebooks.  Its producers plan to stop it after December 2026.
+* **CHIRPS v3**: its replacement, with more gauges.
+* **ERA5-Land**: rainfall from the ERA5 reanalysis, with no direct use of African rain gauges,
+  so it is the most independent of the three.
+
+§14 repeats the annual budget with each of them.
+''')
+
+MINGOMBA_PRECIP_CELL = code('''
+P_PRODUCTS = {"CHIRPS v2": df_chirps}
+for name, csv in (("CHIRPS v3", "precip_chirps_v3.csv"), ("ERA5-Land", "precip_era5_land.csv")):
+    P_PRODUCTS[name] = compute_precip(name, block_geom, block_area_m2_, START, END, csv_path=DATA_DIR / csv, run=RUN_EE)
+P_COLOUR = {"CHIRPS v2": "#257de0", "CHIRPS v3": "#f2a600", "ERA5-Land": "#00b894"}
+
+p_wide = pd.DataFrame({k: d.set_index("date")["ppt_mm_mean"] for k, d in P_PRODUCTS.items()}).dropna()
+by_year = p_wide.groupby(p_wide.index.year)
+p_annual = by_year.sum()[(by_year.size() == 12)]          # complete years only
+p_annual.index.name = "year"
+p_annual.to_csv(DATA_DIR / "precip_annual_by_product.csv")
+tab = pd.DataFrame({"mean (mm/yr)": p_annual.mean(), "std of years (mm/yr)": p_annual.std(),
+                    "minus CHIRPS v2 (mm/yr)": p_annual.mean() - p_annual["CHIRPS v2"].mean(),
+                    "r with CHIRPS v2, yearly": p_annual.corr()["CHIRPS v2"]})
+print(f"Complete years {p_annual.index.min()}–{p_annual.index.max()}")
+display(tab.round(2))
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 4), width_ratios=[1.6, 1])
+p_clim = p_wide.groupby(p_wide.index.month).mean()
+for k, c in P_COLOUR.items():
+    axes[0].plot(p_annual.index, p_annual[k], "o-", ms=4, lw=1.8, color=c, label=k)
+    axes[1].plot(p_clim.index, p_clim[k], "o-", ms=4, lw=1.8, color=c, label=k)
+axes[0].set_ylabel("mm / year"); axes[0].set_title("Annual rainfall (axis does not start at 0)")
+axes[0].xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+axes[1].set_xticks(range(1, 13)); axes[1].set_xticklabels(bp.MONTH_LABELS)
+axes[1].set_ylabel("mm / month"); axes[1].set_title("Mean by month")
+axes[0].legend(fontsize="small")
+for ax in axes:
+    ax.grid(True, axis="y", lw=0.2); ax.spines[["top", "right"]].set_visible(False)
+fig.suptitle(f"{DOMAIN_LABEL} — three rainfall products")
+plt.tight_layout()
+fig.savefig(FIG_DIR / "precip_products.png", dpi=160, bbox_inches="tight")
+plt.show()
+''')
+
+MINGOMBA_PRECIP_NOTE = md('''
+**Similar means hide different histories.**  ERA5-Land and CHIRPS v2 have almost the same
+long-term mean, but ERA5-Land is lower in 2003–2011 and higher in 2015–2025, by about
+75 mm/yr each way, and their yearly totals correlate weakly.  The choice of rainfall
+therefore matters most for ET products with short, recent records (SSEBop v6 and WaPOR).
+''')
+
+MINGOMBA_P_ET_MD = md('''
+## 14 — Closure for every rainfall and ET pair
+
+The annual budget of §13, repeated for each rainfall product.  Blue cells have water left
+over ($P$ too high or ET too low); red cells are short of water.  $Q_{net}$ and $\\Delta S$
+are the same in every column.  Within a row all columns use the same months; rows differ,
+because the ET products cover different periods.
+
+**Boxed cells pair an ET product with the rainfall that forces it** (FLDAS with CHIRPS v2,
+ERA5-Land with ERA5-Land).  These pairs are consistent, but not independent tests: a
+model's ET follows its own rainfall, so part of any rainfall error cancels.
+
+Do not pick the pair nearest zero as the best one.  An error in $Q_{net}$ shifts every cell
+by the same amount, and errors in $P$ and ET can cancel.
+
+The second table gives the RMSE of the monthly residual, for the ET products with at least
+75 % coverage and on the same months throughout.
+''')
+
+MINGOMBA_P_ET_CELL = code('''
+bal_p = {k: with_precip(bal, d, k) for k, d in P_PRODUCTS.items()}
+has_p = pd.concat([b.df["P_km3"].notna() for b in bal_p.values()], axis=1).all(axis=1)
+
+
+def closure_error(b, et):
+    \"\"\"P − ET − Q_net − ΔS in mm/yr, over months where every rainfall product exists.\"\"\"
+    d = (b if et == "median" else with_et_product(b, et)).closure()
+    return annual(d[has_p.reindex(d.index)], "resid_mm") - net_outflow_mm
+
+
+p_et = pd.DataFrame({k: {et: closure_error(b, et) for et in summary.index} for k, b in bal_p.items()})
+p_et = p_et.sort_values("CHIRPS v2", ascending=False)
+p_et.index.name = "ET source"
+p_et.to_csv(DATA_DIR / "closure_by_precip_and_et.csv")
+
+OWN_RAIN = {"FLDAS_Evap": "CHIRPS v2", "ERA5Land_totalET": "ERA5-Land"}
+lim = np.ceil(p_et.abs().max().max() / 50) * 50
+fig, ax = plt.subplots(figsize=(7.5, 6))
+im = ax.imshow(p_et, cmap="RdBu", vmin=-lim, vmax=lim, aspect="auto")
+for i, et in enumerate(p_et.index):
+    for j, k in enumerate(p_et.columns):
+        v = p_et.loc[et, k]
+        ax.text(j, i, f"{v:+.0f}", ha="center", va="center", color="white" if abs(v) > 0.6 * lim else "#191919")
+        if OWN_RAIN.get(et) == k:
+            ax.add_patch(plt.Rectangle((j - 0.47, i - 0.45), 0.94, 0.9, fill=False, ec="#191919", lw=2))
+ax.set_xticks(range(p_et.shape[1])); ax.set_xticklabels(p_et.columns)
+ax.set_yticks(range(len(p_et))); ax.set_yticklabels(p_et.index)
+ax.set_xticks(np.arange(-0.5, p_et.shape[1]), minor=True); ax.set_yticks(np.arange(-0.5, len(p_et)), minor=True)
+ax.grid(which="minor", color="white", lw=2); ax.tick_params(which="both", length=0)
+ax.spines[:].set_visible(False)
+ax.set_xlabel("Rainfall product"); ax.set_ylabel("ET source")
+ax.set_title(f"{DOMAIN_LABEL} — annual closure error (mm / year)\\nbox = ET product forced with that rainfall")
+fig.colorbar(im, ax=ax, shrink=0.8, label="P − ET − Q_net − ΔS (mm / year)")
+plt.tight_layout()
+fig.savefig(FIG_DIR / "closure_by_precip_and_et.png", dpi=160, bbox_inches="tight")
+plt.show()
+
+p_rmse = pd.DataFrame({k: et_product_skill(with_net_outflow(b, qnet_km3), min_coverage=0.75)
+                       .query("eligible")["rmse_common_km3"] for k, b in bal_p.items()})
+p_rmse = p_rmse.sort_values("CHIRPS v2")
+p_rmse.to_csv(DATA_DIR / "et_product_rmse_by_precip.csv")
+print("RMSE of the monthly residual, rivers included (km³/month):")
+display(p_rmse.round(2))
+''')
+
+
 def build_mingomba():
     setup = setup_cell("grace_mingomba")
     src = setup.source
@@ -1291,7 +1413,8 @@ def build_mingomba():
         ("from src.discharge import load_mohembo_monthly\n", ""),
         ("from src.lateral_flux import per_model_fits, summarize_fits\n", ""),
         ("from src.balance import (", "from src.discharge import complete_water_years, gauge_seasonality\nfrom src.balance import ("),
-        ("with_et_product,\n", "with_et_product,\n                         with_net_outflow,\n"),
+        ("with_et_product,\n", "with_et_product,\n                         with_net_outflow, with_precip,\n"),
+        ("import compute_chirps\n", "import compute_chirps, compute_precip\n"),
         ("import compute_et_products, et_wide, summarize", "import SSEBOP_V6, compute_et_products, et_wide, summarize"),
         ("# ── Time window ──", 'GRDC_DAILY = Path.home() / "Projects/Mingomba/data/derived/grdc_daily.parquet"   # daily gauges, §4 and §9\n\n'
                                 "# ── Time window ──"),
@@ -1351,7 +1474,7 @@ display(m)          # embedded in the output; an IFrame to the saved file does n
         md("## 3 — Earth Engine geometry + area"), EE_GEOM_CELL,
         *MINGOMBA_RIVER_CELLS,
         md("## 5 — Monthly ET over the Mingomba mascon"), MINGOMBA_ET_CELL, MINGOMBA_SSEBOP_MD,
-        md("## 6 — CHIRPS precipitation"), CHIRPS_CELL,
+        md("## 6 — Precipitation"), CHIRPS_CELL, MINGOMBA_PRECIP_MD, MINGOMBA_PRECIP_CELL, MINGOMBA_PRECIP_NOTE,
         with_heading(GRACE_MD, "## 7 — GRACE TWS over the domain"), GRACE_CELL,
         with_heading(balance_md(et_coverage=MINGOMBA_ET_COVERAGE), "## 8 — Mass-balance assembly"),
         md('''
@@ -1369,10 +1492,17 @@ If the rivers explain the long-term drift, ∑(P − ET − Q_net) should follow
 it by the trend only: within each year the two differ because $Q_{net}$ has no seasons.
 '''),
         md("## 11 — Save outputs"), save_cell(False, lateral=False),
-        md("## 12 — Seasonality"),
+        md('''
+## 12 — Seasonality
+
+$Q_{net}$ is the monthly net river outflow from §9: the Free-Flowing Rivers annual total,
+spread over the year with the Kafue gauge's seasonality.  It is the same every year, so
+it has no error bar.  The residual is $P - ET - Q_{net} - \\Delta S$.
+'''),
         code('''
-clim = monthly_climatology(bal_plot.closure(), {"P_mm": "P", "ET_mm": "ET", "dS_mm": "ΔS", "resid_mm": "resid"})
-bp.plot_climatology(clim, ["P", "ET", "ΔS", "resid"], ["steelblue", "#e6550d", "0.3", "grey"],
+d = with_et_product(bal_q, PLOT_ET).closure().assign(Qnet_mm=lambda x: -x["Qin_mm"])      # rivers included
+clim = monthly_climatology(d, {"P_mm": "P", "ET_mm": "ET", "Qnet_mm": "Q_net", "dS_mm": "ΔS", "resid_mm": "resid"})
+bp.plot_climatology(clim, ["P", "ET", "Q_net", "ΔS", "resid"], ["steelblue", "#e6550d", "#08306b", "0.3", "grey"],
                     f"Mingomba mascon — monthly climatology (closure months, ET = {PLOT_ET})",
                     save=FIG_DIR / "climatology.png")
 plt.show()
@@ -1431,6 +1561,7 @@ fig.savefig(FIG_DIR / "annual_residual_vs_runoff.png", dpi=160, bbox_inches="tig
 plt.show()
 '''),
         MINGOMBA_TYPE_MD, MINGOMBA_TYPE_CELL,
+        MINGOMBA_P_ET_MD, MINGOMBA_P_ET_CELL,
     ]
     write("mass_balance_grace_mingomba.ipynb", cells)
 

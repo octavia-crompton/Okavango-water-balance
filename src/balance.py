@@ -73,6 +73,7 @@ class Balance:
     tws_fill_months: int = 0
     min_et_products: int = 1
     et_source: str = "median of products"     # what ET_mm / ET_km3 hold, for plot labels
+    p_source: str = "CHIRPS"                  # what P_mm / P_km3 hold, for plot labels
     net_outflow: bool = False                 # Qin holds −Q_net (see with_net_outflow)
 
     @property
@@ -307,6 +308,19 @@ def with_et_product(bal: Balance, product: str) -> Balance:
     df["ET_mm"] = bal.et_mm_wide[product]
     _set_residual(df, bal.has_qin)
     return replace(bal, df=df, et_source=product)
+
+
+def with_precip(bal: Balance, precip_df: pd.DataFrame, name: str) -> Balance:
+    """Copy of ``bal`` with another precipitation product, residual recomputed.
+
+    ``precip_df`` has the columns of ``precip.compute_precip``.  The month grid is
+    kept; months the product does not cover have no P and no closure.
+    """
+    p = _monthly(precip_df).reindex(bal.df.index)
+    df = bal.df.copy()
+    df["P_mm"], df["P_km3"] = p["ppt_mm_mean"], p["ppt_km3_total"]
+    _set_residual(df, bal.has_qin)
+    return replace(bal, df=df, p_source=name)
 
 
 def with_net_outflow(bal: Balance, qnet_km3: pd.Series) -> Balance:

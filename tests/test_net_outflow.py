@@ -53,3 +53,13 @@ def test_not_in_median_keeps_product_but_not_in_median():
     b = assemble_balance(et, p, s, 1e11, start="2003-01-01", min_et_products=2, not_in_median=("C",))
     assert (b.df["ET_mm"] == 15).all() and (b.df["n_et_products"] == 2).all()
     assert "C" in b.et_km3_wide
+
+
+def test_with_precip_swaps_p_and_leaves_gaps():
+    from src.balance import with_precip
+    bal = _balance()
+    t = bal.df.index[:12]                    # the product covers the first year only
+    b = with_precip(bal, pd.DataFrame({"date": t, "ppt_mm_mean": 70.0, "ppt_km3_total": 7.0}), "X")
+    assert b.p_source == "X" and bal.p_source == "CHIRPS"
+    assert (b.df["resid_km3"].iloc[:12] == 5).all() and (b.df["resid_mm"].iloc[:12] == 50).all()
+    assert b.df["has_closure"].sum() == 12 and bal.df["has_closure"].all()
