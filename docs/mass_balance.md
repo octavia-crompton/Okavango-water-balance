@@ -32,7 +32,7 @@ reference block, red = excluded block, brown outline = delta polygon / Aral bbox
 | `mass_balance_grace_1block_ne.ipynb` | NE block only, 61 % | `grace_1block_ne` | Delta core |
 | `mass_balance_grace_dry_control.ipynb` | block south of the SE block (Kalahari) | `grace_dry_control` | Null test: no inflow, `P − ET ≈ ΔS` |
 | `mass_balance_grace_aral_sea.ipynb` | blocks covering the Aral Sea | `grace_aral_sea` | Method sanity check on a large known storage trend |
-| `mass_balance_grace_mingomba.ipynb` | block holding the Mingomba Project (Zambian Copperbelt) | `grace_mingomba` | Wet, ungauged region: monthly residual = net outflow; the modelled long-term flow of every river crossing the domain edge (§4) enters the per-product diagnostics (§9, with the monthly shape of the Kafue gauge at Machiya Ferry), the cumulative plot (§10) and the annual budget (§13) |
+| `mass_balance_grace_mingomba.ipynb` | block holding the Mingomba Project (Zambian Copperbelt) | `grace_mingomba` | Wet, ungauged region: monthly residual = net outflow; the modelled long-term flow of every river crossing the domain edge (§4) enters the per-product diagnostics (§9, with the monthly shape of the Kafue gauge at Machiya Ferry), the cumulative plot (§10), the seasonality plot (§12) and the annual budget (§13); §14 repeats the budget with two other rainfall products |
 
 Mascon block ids (`B018` etc.) are assigned in discovery order and are not stable
 across code versions; identify blocks by their lon/lat extent, printed in each
