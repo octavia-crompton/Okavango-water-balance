@@ -1,8 +1,8 @@
-"""Create a copy of mass_balance_grace_aligned.ipynb using only the 2 east GRACE cells."""
+"""Create a copy of mass_balance_grace_3block.ipynb using only the 2 east GRACE cells."""
 import json, re, sys
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parent.parent / "notebooks" / "mass_balance_grace_aligned.ipynb"
+SRC = Path(__file__).resolve().parent.parent / "notebooks" / "mass_balance_grace_3block.ipynb"
 DST = Path(__file__).resolve().parent.parent / "notebooks" / "mass_balance_grace_2east.ipynb"
 
 nb = json.loads(SRC.read_text(encoding="utf-8"))
