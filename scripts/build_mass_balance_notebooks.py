@@ -958,6 +958,8 @@ seasonality.
 * The last two remove the same annual total, so the mean residual is almost the same.
   Only the timing differs, and RMSE is computed month by month, so it does change.
 * If the borrowed seasonality is right, the last column should be lowest.
+* **Result: mixed.**  The seasonality lowers the RMSE for four products, leaves ERA5-Land
+  unchanged, and raises it for MOD16 and FLDAS.  So this test does not confirm it.
 ''')
 
 MINGOMBA_PLOTS_MD = md('''
